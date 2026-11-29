@@ -33,6 +33,8 @@
                 openssh
                 curl
                 jq
+                # nix-ci's update-lock-pr opens and merges the flake update PR with it.
+                gh
                 nix
                 nix-fast-build
                 # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
