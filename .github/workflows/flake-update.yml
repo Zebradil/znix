@@ -32,8 +32,10 @@ jobs:
     uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@901faf9210bafe6496d4bb3b292b143c83d34f29 # v4.1.0
     with:
       # Schedule and dispatch only, so no fork can reach the self-hosted runner. The diff builds
-      # go to daddy's store through the pod's NIX_CI_STORE.
+      # go to daddy's store through the pod's NIX_CI_STORE, and are pushed to the kasha box on the
+      # LAN, which mirrors up to R2; the S3 secrets are the fallback when the box token is missing.
       runs-on: homelab
+      box-url: ${{ vars.KASHA_BOX_URL }}
       octo-sts-domain: sts.zebradil.dev
       auto-merge: true
       diff-targets: |
@@ -49,3 +51,4 @@ jobs:
       cache-s3-url: ${{ vars.CACHE_S3_URL }}
       aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
       aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      box-token: ${{ secrets.KASHA_BOX_TOKEN }}
