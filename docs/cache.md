@@ -177,28 +177,24 @@ and NAR are deleted from the bucket and re-pushed.
 ## CI
 
 CI lives in **[nix-ci](https://github.com/zebradil/nix-ci)**, a separate repo of reusable GitHub
-Actions workflows and composite actions. `.github/workflows/{test,update,update-pr}.yaml` are thin
-callers of its actions:
+Actions workflows and composite actions. znix calls its two reusable workflows:
 
-| Action              | Role                                                                                                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `setup-nix@v1`      | installs Nix, adds `znix.zebradil.dev` as a substituter, and registers the signing key as nix.conf `secret-key-files` so every path the runner builds is signed as it is produced |
-| `discover@v1`       | enumerates `checks.*` into a build matrix                                                                                                                                         |
-| `build@v1`          | builds one attr with `strategy: uncached-leaves` and pushes the closure plus the toplevel's `.drv` recipe; exposes `paths-file`                                                   |
-| `update-lock-pr@v1` | the nightly `nix flake update` PR, with the dix diff and the post-update push                                                                                                     |
+| Workflow                           | Calls                   | Role                                                                                                                                                                              |
+| ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yaml`        | nix-ci `ci.yaml`        | on pull requests and `main`: flake check, then builds every discovered check with `uncached-leaves` and pushes the closure plus the toplevel's `.drv` recipe and a kasha manifest |
+| `.github/workflows/update-pr.yaml` | nix-ci `update-pr.yaml` | the nightly `nix flake update` PR, with the package diff and the post-update push; the only way flake inputs are updated                                                          |
 
-`zebradil/kasha/.github/actions/emit-manifest@v1` is chained after each push to write the
-`roots/znix/<gen>.json` generation manifest. That step is why these workflows call the actions
-directly instead of nix-ci's `ci.yaml` / `update-pr.yaml` wrapper workflows: a wrapper forwards no
-outputs, so it cannot hand `paths-file` to the manifest step, and an unrooted NAR is deleted by the
-nightly kasha GC sweep.
+x86_64-linux builds on the homelab runner in daddy's store. From `main` it pushes to the kasha box,
+which mirrors up to R2; from pull requests it publishes nothing. Hosted legs push straight to R2.
+nix-ci's `build` action follows every push with the `roots/znix/<gen>.json` generation manifest,
+without which the nightly kasha GC sweep deletes the pushed NARs.
 
 ### CI credentials
 
 nix-ci has no sops mode: it takes the signing key, S3 URL and AWS credentials as plain inputs. A
 reusable workflow cannot receive secrets produced by a step, and `setup-nix` needs the signing key
 _before_ Nix exists (it goes into the installer's nix.conf), so there is no point in the run where a
-sops decrypt could supply it. CI therefore reads three repository secrets and one variable directly:
+sops decrypt could supply it. CI therefore reads these repository secrets and variables directly:
 
 | Name                    | Kind     | Contents                                          |
 | ----------------------- | -------- | ------------------------------------------------- |
@@ -206,11 +202,15 @@ sops decrypt could supply it. CI therefore reads three repository secrets and on
 | `AWS_ACCESS_KEY_ID`     | secret   | as in `secrets/cache.yaml`                        |
 | `AWS_SECRET_ACCESS_KEY` | secret   | as in `secrets/cache.yaml`                        |
 | `CACHE_S3_URL`          | variable | `CACHE_S3_URL` verbatim, `s3://` scheme included  |
+| `KASHA_BOX_URL`         | variable | `https://` URL of the kasha box homelab legs push to |
+| `KASHA_BOX_TOKEN`       | secret   | the box's write token                             |
+| `CI_APP_ID`             | secret   | GitHub App that opens the flake update PR         |
+| `CI_APP_PRIVATE_KEY`    | secret   | its private key                                   |
 
 `CACHE_S3_URL` is a variable, not a secret: it is a bucket name and an endpoint,
 and writing to it takes the AWS credentials, which are secrets. As a variable it
 stays readable after it is set, survives review, and is available to fork pull
-requests — where the push is gated off anyway by `PUSH_TO_CACHE`.
+requests — which receive no AWS credentials, so they build without pushing.
 
 `secrets/cache.yaml` remains the source of truth for the local push and the place to change a value;
 after editing it, mirror the change into the repository with `cache-onboard` (below).
@@ -227,10 +227,8 @@ It sets the `CACHE_SIGNING_KEY` (from `SIGNING_KEY`), `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` secrets and the `CACHE_S3_URL` variable. Re-run it after
 rotating a credential to refresh every onboarded repository.
 
-Reading from the cache needs no repository setting. nix-ci's `extra-substituters` /
-`extra-trusted-public-keys` (`cache-url` / `cache-public-key` on its wrapper workflows) default
-to empty, and both values are public, so workflows pass `https://znix.zebradil.dev` and the
-public key from `modules/shared/nix-settings.nix` inline.
+Reading from the cache needs no repository setting: nix-ci's `setup-nix` adds
+`https://znix.zebradil.dev` and its public keys by default.
 
 ## Rotating a cache credential
 

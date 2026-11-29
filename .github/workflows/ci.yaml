@@ -1,0 +1,53 @@
+name: CI
+
+# Pull requests and main alike: evaluate the flake, then build every discovered check on a runner
+# that matches its system and publish what was built, so the hosts can realize their toplevels from
+# the cache. Flake inputs are updated only through update-pr.yaml.
+#
+# x86_64-linux builds on a homelab runner pod, in daddy's store (nix-ci reads the pod's
+# NIX_CI_STORE); from main it pushes to the kasha box on the LAN, which mirrors up to R2, and from a
+# pull request it publishes nothing. Fork pull requests build on a hosted runner instead.
+#
+# The required status check is `ci / result`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: zebradil/nix-ci/.github/workflows/ci.yaml@v4.0.0
+    with:
+      discovery-types: |
+        checks
+        devShells
+      # aarch64-darwin is devShells-only: znix keeps no darwin host of its own, and a macOS runner
+      # failure must not be able to block a lock update for the Linux hosts. The company flake
+      # builds its own darwin closures.
+      attr-filter: '^devShells\.|^checks\.x86_64-linux\.|^checks\.aarch64-linux\..*-build$'
+      build-strategy: uncached-leaves
+      # `*-build` checks are system toplevels whose closures hold home.file sources scoped via
+      # builtins.path, which `nix flake check --no-build` never writes to the store.
+      instantiate-checks: true
+      runner-mapping: |
+        x86_64-linux:ubuntu-latest
+        aarch64-linux:ubuntu-24.04-arm
+        aarch64-darwin:macos-26
+      self-hosted-runner-mapping: |
+        x86_64-linux:homelab
+      box-url: ${{ vars.KASHA_BOX_URL }}
+    secrets:
+      cache-signing-key: ${{ secrets.CACHE_SIGNING_KEY }}
+      cache-s3-url: ${{ vars.CACHE_S3_URL }}
+      aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      box-token: ${{ secrets.KASHA_BOX_TOKEN }}

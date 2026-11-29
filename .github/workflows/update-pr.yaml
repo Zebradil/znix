@@ -1,7 +1,7 @@
 name: Update Flake Lock (PR)
 
-# Nightly `nix flake update` opened as a PR, with an dix package diff of what the update really
-# changes and the post-update builds published to the binary cache.
+# Nightly `nix flake update` opened as a PR, with a package diff of what the update really changes
+# and the post-update builds published to the binary cache.
 
 on:
   schedule:
@@ -16,53 +16,25 @@ permissions:
   contents: read
 
 jobs:
-  pr:
-    runs-on: ubuntu-latest
+  update:
     permissions:
       contents: write
       pull-requests: write
-    env:
-      HAS_APP_TOKEN: ${{ secrets.CI_APP_ID != '' && secrets.CI_APP_PRIVATE_KEY != '' }}
-      CACHE_S3_URL: ${{ vars.CACHE_S3_URL }}
-    steps:
-      # Before checkout, so actions/checkout can bake the push credentials into the git remote.
-      - name: Generate app token
-        id: app-token
-        if: ${{ env.HAS_APP_TOKEN == 'true' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@1160bd67730360f387ad5c4799137cd834cb92cd # v3.2.1
-        with:
-          extra-substituters: https://znix.zebradil.dev
-          extra-trusted-public-keys: znix.zebradil.dev:nvr0OQFRddbHGopQbyLbLXQnntFBDKp23tqQq+msppw=
-          signing-key: ${{ secrets.CACHE_SIGNING_KEY }}
-
-      - name: Update flake.lock and open PR
-        uses: zebradil/nix-ci/.github/actions/update-lock-pr@1160bd67730360f387ad5c4799137cd834cb92cd # v3.2.1
-        with:
-          token: ${{ steps.app-token.outputs.token || github.token }}
-          has-app-token: ${{ steps.app-token.outputs.token != '' }}
-          branch-name: automation/flake-update
-          auto-merge: true
-          diff-targets: |
-            checks.x86_64-linux.d1-build
-            checks.x86_64-linux.d2-build
-            checks.x86_64-linux.d3-build
-            checks.x86_64-linux.daddy-build
-            checks.x86_64-linux.junior-build
-            checks.x86_64-linux.tuxedo-build
-            checks.x86_64-linux.zebradil-tuxedo-home-build
-          cache-s3-url: ${{ env.CACHE_S3_URL }}
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@v4.0.0
+    with:
+      auto-merge: true
+      diff-targets: |
+        checks.x86_64-linux.d1-build
+        checks.x86_64-linux.d2-build
+        checks.x86_64-linux.d3-build
+        checks.x86_64-linux.daddy-build
+        checks.x86_64-linux.junior-build
+        checks.x86_64-linux.tuxedo-build
+        checks.x86_64-linux.zebradil-tuxedo-home-build
+    secrets:
+      app-id: ${{ secrets.CI_APP_ID }}
+      app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+      cache-signing-key: ${{ secrets.CACHE_SIGNING_KEY }}
+      cache-s3-url: ${{ vars.CACHE_S3_URL }}
+      aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
