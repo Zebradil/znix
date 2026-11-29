@@ -56,8 +56,13 @@ jobs:
           branch-name: automation/flake-update
           auto-merge: true
           diff-targets: |
+            checks.x86_64-linux.d1-build
+            checks.x86_64-linux.d2-build
+            checks.x86_64-linux.d3-build
+            checks.x86_64-linux.daddy-build
+            checks.x86_64-linux.junior-build
             checks.x86_64-linux.tuxedo-build
-            checks.aarch64-linux.toddler-build
+            checks.x86_64-linux.zebradil-tuxedo-home-build
           cache-s3-url: ${{ env.CACHE_S3_URL }}
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
