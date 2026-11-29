@@ -182,7 +182,7 @@ Actions workflows and composite actions. znix calls its two reusable workflows:
 | Workflow                           | Calls                   | Role                                                                                                                                                                              |
 | ---------------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/workflows/ci.yaml`        | nix-ci `ci.yaml`        | on pull requests and `main`: flake check, then builds every discovered check with `uncached-leaves` and pushes the closure plus the toplevel's `.drv` recipe and a kasha manifest |
-| `.github/workflows/update-pr.yaml` | nix-ci `update-pr.yaml` | the nightly `nix flake update` PR, with the package diff and the post-update push; the only way flake inputs are updated                                                          |
+| `.github/workflows/flake-update.yml` | nix-ci `update-pr.yaml` | the nightly `nix flake update` PR, with the package diff and the post-update push, opened with an octo-sts token; the only way flake inputs are updated                                                          |
 
 x86_64-linux builds on the homelab runner in daddy's store. From `main` it pushes to the kasha box,
 which mirrors up to R2; from pull requests it publishes nothing. Hosted legs push straight to R2.
@@ -204,8 +204,6 @@ sops decrypt could supply it. CI therefore reads these repository secrets and va
 | `CACHE_S3_URL`          | variable | `CACHE_S3_URL` verbatim, `s3://` scheme included  |
 | `KASHA_BOX_URL`         | variable | `https://` URL of the kasha box homelab legs push to |
 | `KASHA_BOX_TOKEN`       | secret   | the box's write token                             |
-| `CI_APP_ID`             | secret   | GitHub App that opens the flake update PR         |
-| `CI_APP_PRIVATE_KEY`    | secret   | its private key                                   |
 
 `CACHE_S3_URL` is a variable, not a secret: it is a bucket name and an endpoint,
 and writing to it takes the AWS credentials, which are secrets. As a variable it
