@@ -204,6 +204,8 @@ sops decrypt could supply it. CI therefore reads these repository secrets and va
 | `CACHE_S3_URL`          | variable | `CACHE_S3_URL` verbatim, `s3://` scheme included  |
 | `KASHA_BOX_URL`         | variable | `https://` URL of the kasha box homelab legs push to |
 | `KASHA_BOX_TOKEN`       | secret   | the box's write token                             |
+| `CI_APP_ID`             | secret   | GitHub App that opens the workaround removal PRs  |
+| `CI_APP_PRIVATE_KEY`    | secret   | its private key                                   |
 
 `CACHE_S3_URL` is a variable, not a secret: it is a bucket name and an endpoint,
 and writing to it takes the AWS credentials, which are secrets. As a variable it

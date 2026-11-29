@@ -7,6 +7,10 @@ name: Workarounds
 #
 # Standalone: its pass condition is inverted relative to every other workflow
 # here, and it must never block the nightly lock update.
+#
+# x86_64-linux and the bookkeeping jobs run on homelab runners: the workflow
+# never runs on pull requests, so no fork reaches them, and the probes build in
+# daddy's store through the pod's NIX_CI_STORE.
 
 on:
   schedule:
@@ -22,7 +26,7 @@ permissions:
 
 jobs:
   candidate:
-    runs-on: ubuntu-latest
+    runs-on: homelab
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has-targets: ${{ steps.matrix.outputs.has_targets }}
@@ -47,7 +51,7 @@ jobs:
         id: matrix
         env:
           RUNNER_MAPPING: |
-            x86_64-linux:ubuntu-latest
+            x86_64-linux:homelab
             aarch64-linux:ubuntu-24.04-arm
             aarch64-darwin:macos-26
         run: nix run .#workarounds -- matrix
@@ -91,7 +95,8 @@ jobs:
           retention-days: 7
 
       # A successful probe builds what every host pulls once the entry is gone,
-      # so warm the cache with it. setup-nix already signs via secret-key-files.
+      # so warm the cache with it. Signed on the way out: on a homelab runner the
+      # paths live in daddy's store, whose daemon signs nothing for the runner.
       - name: Push to cache
         if: ${{ env.CACHE_S3_URL != '' }}
         env:
@@ -106,12 +111,16 @@ jobs:
             *\?*) S3_URL="$S3_URL&compression=zstd&compression-level=6" ;;
             *) S3_URL="$S3_URL?compression=zstd&compression-level=6" ;;
           esac
-          jq -r '.paths[]' "$VERDICT" | xargs -r nix copy --to "$S3_URL"
+          key=$(nix config show secret-key-files | awk '{print $1}')
+          if [[ -n "$key" ]]; then S3_URL="$S3_URL&secret-key=$key"; fi
+          from=()
+          if [[ -n "${NIX_CI_STORE:-}" ]]; then from=(--from "$NIX_CI_STORE"); fi
+          jq -r '.paths[]' "$VERDICT" | xargs -r nix copy "${from[@]}" --to "$S3_URL"
 
   propose:
     needs: [candidate, probe]
     if: ${{ always() && needs.candidate.outputs.has-targets == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: homelab
     permissions:
       contents: write
       pull-requests: write

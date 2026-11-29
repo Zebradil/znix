@@ -104,9 +104,12 @@ cmd_matrix() {
 # A failed build is the expected outcome, so this exits 0 either way; only an
 # unwritable verdict fails it.
 cmd_probe() {
-	local name=${1:?name} system=${2:?system} dir=${3:?dir} paths ok=false
+	local name=${1:?name} system=${2:?system} dir=${3:?dir} paths ok=false store=()
+	# A runner that declares a remote store (NIX_CI_STORE, as nix-ci's build action reads it)
+	# builds there and evaluates locally.
+	if [[ -n ${NIX_CI_STORE:-} ]]; then store=(--store "$NIX_CI_STORE" --eval-store auto); fi
 	mkdir -p "$dir"
-	if paths=$(nix build --no-link --print-out-paths ".#workarounds.probes.${system}.${name}"); then
+	if paths=$(nix build "${store[@]}" --no-link --print-out-paths ".#workarounds.probes.${system}.${name}"); then
 		ok=true
 		echo "::notice::workarounds: ${name} probe builds on ${system}, so the workaround may be removable"
 	else

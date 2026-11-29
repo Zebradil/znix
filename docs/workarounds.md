@@ -202,7 +202,9 @@ is thin: each repository keeps its own runners, Nix setup, cache, and token.
    `workarounds.probes.<system>.<name>` and write the verdict
    `<dir>/<name>__<system>.json` as `{name, system, ok, paths}`. A failed build
    is the expected result and exits 0. `paths` lists what a successful probe
-   built, for pushing to a cache.
+   built, for pushing to a cache. When the runner sets `NIX_CI_STORE`, the
+   build goes to that store and evaluation stays local, as in nix-ci's `build`
+   action; `paths` then live in that store.
 4. **`propose <dir>`**: for each entry:
    - If every claimed system returned `ok`, rebuild
      `automation/drop-workaround-<name>` from the default branch: commit the
