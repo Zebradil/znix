@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   ci:
-    uses: zebradil/nix-ci/.github/workflows/ci.yaml@92500196ead11b8ec9c18734fd1a52d79ce90311 # v4.0.0
+    uses: zebradil/nix-ci/.github/workflows/ci.yaml@0bf5a50fc043a0eba696739e964a216345642113 # v4.0.1
     with:
       discovery-types: |
         checks
