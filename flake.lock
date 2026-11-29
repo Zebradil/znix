@@ -1089,11 +1089,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795980074,
-        "narHash": "sha256-2eQGuqZLto/RCaLIFqAIy19zq1tCGh/yLTkeBgzUVk8=",
+        "lastModified": 1795980652,
+        "narHash": "sha256-WWzR8aGjGCrS30gfdRnfUFr4dcNrq+f7od71nhjNA2o=",
         "owner": "nklmilojevic",
         "repo": "sofka",
-        "rev": "2bc0bb7c843586ed00f70318789c4ba7f89d3833",
+        "rev": "52db0ea03c34c3d334717b743cb2eebe7e22200b",
         "type": "github"
       },
       "original": {
