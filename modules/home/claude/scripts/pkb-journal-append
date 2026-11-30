@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# pkb-journal-append <basename> <summary>
-# Append "- Captured [[<basename>]] — <summary>" to today's journal under
-# ## Log. Create the journal from templates/daily.md if missing.
+# pkb-journal-append <path> <summary>
+# Append "- Captured [<basename>](/<path>) — <summary>" to today's journal
+# under ## Log, where <path> is relative to KNOW_ROOT. Create the journal
+# from .kb/templates/daily.md if missing.
 # Prints the absolute path of the journal file on success.
 set -euo pipefail
 
 KNOW_ROOT="${KNOW_ROOT:-/home/zebradil/code/github.com/zebradil/know}"
-BASENAME="${1:?usage: pkb-journal-append <basename> <summary>}"
-SUMMARY="${2:?usage: pkb-journal-append <basename> <summary>}"
+NOTE_PATH="${1:?usage: pkb-journal-append <path> <summary>}"
+SUMMARY="${2:?usage: pkb-journal-append <path> <summary>}"
+NOTE_PATH="${NOTE_PATH#/}"
+BASENAME=$(basename "$NOTE_PATH" .md)
 
 today=$(date +%Y-%m-%d)
 year=$(date +%Y)
@@ -16,7 +19,7 @@ weekday=$(date +%A)
 
 dir="$KNOW_ROOT/journal/$year/$month"
 file="$dir/$today.md"
-template="$KNOW_ROOT/templates/daily.md"
+template="$KNOW_ROOT/.kb/templates/daily.md"
 
 mkdir -p "$dir"
 
@@ -46,7 +49,7 @@ if ! rg -q '^## Log$' "$file"; then
   printf '\n## Log\n\n-\n' >> "$file"
 fi
 
-line="- Captured [[$BASENAME]] — $SUMMARY"
+line="- Captured [$BASENAME](/$NOTE_PATH) — $SUMMARY"
 
 # Insert the line after the "## Log" heading. If the placeholder "-"
 # (single dash on its own line) follows immediately, replace it; otherwise

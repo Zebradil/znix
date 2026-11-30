@@ -51,7 +51,7 @@ Build a useful artifact, not a transcript:
 - **TL;DR** — 2–4 sentences capturing the load-bearing claim.
 - **Key points** — bullets. Each one self-contained.
 - **Details** — only the parts that need more than a bullet (numbers, mechanisms, caveats).
-- **Action items** — only if the content suggests something the user should *do*. Format as obsidian-tasks (`- [ ] ...`, with `📅 YYYY-MM-DD` only if a date is mentioned).
+- **Action items** — only if the content suggests something the user should *do*. Format as task lines (`- [ ] ...`, with `@due(YYYY-MM-DD)` on the checkbox line only if a date is mentioned).
 - **My Take** — only if the user supplied commentary alongside the URL.
 - **Sources** — every URL touched. Primary URL also goes in frontmatter `source:`. For YouTube, include channel, duration, upload date.
 
@@ -111,7 +111,7 @@ Per `_pkb-routing.md` §9. Show full preview, wait for `AskUserQuestion` (Save /
 
 On **Save**:
 1. Write the artifact via the `Write` tool.
-2. Run `pkb-journal-append <basename> "<one-line summary>"`.
+2. Run `pkb-journal-append <path> "<one-line summary>"`.
 
 ## Step 11 — Report
 

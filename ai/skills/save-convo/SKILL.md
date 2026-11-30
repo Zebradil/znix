@@ -22,10 +22,10 @@ Working from the current conversation context (no transcript dump), extract:
 - **Key insights / decisions** — bullets. Things now true that weren't true at the start.
 - **What was tried** — bullets, each tagged with outcome: worked / didn't / unclear / partial.
 - **Open questions** — unresolved threads, things blocked, things to verify.
-- **Action items** — as obsidian-tasks lines:
-  - `- [ ] <task> 📅 YYYY-MM-DD` if a date was discussed
+- **Action items** — as task lines, metadata as `@key(value)` tokens on the checkbox line:
+  - `- [ ] <task> @due(YYYY-MM-DD)` if a date was discussed
   - `- [ ] <task>` otherwise
-  - Use `⏫ 🔼 🔽` for priority only when the user explicitly said so.
+  - Add `@priority(highest|high|medium|low|lowest)` only when the user explicitly said so.
 - **Resume context** — the load-bearing section. Write directly to a future Claude:
   - Current state of the world (what's done, what's pending)
   - Where to start
@@ -61,9 +61,9 @@ Sections in order (omit empty ones except TL;DR and Resume Context, always requi
 - ...
 
 ## What Was Tried
-- ✅ <thing> — outcome
-- ❌ <thing> — outcome
-- ❓ <thing> — outcome
+- Worked: <thing> — outcome
+- Didn't work: <thing> — outcome
+- Open: <thing> — outcome
 
 ## Open Questions
 - ...
@@ -80,7 +80,7 @@ Sections in order (omit empty ones except TL;DR and Resume Context, always requi
 - Original cwd: <where the convo happened>
 
 ## Related
-- [[<wikilink>]]   (per _pkb-routing.md §7)
+- [<title>](/<path>)   (per _pkb-routing.md §7)
 ```
 
 No conversation transcript. No play-by-play. Synthesis only.
@@ -97,7 +97,7 @@ Run `pkb-related <kw1> <kw2> [kw3]` with strong topical keywords from the conver
 
 Per `_pkb-routing.md` §9. Show the full preview. Wait for `AskUserQuestion` answer:
 
-- **Save** → write via `Write`, then `pkb-journal-append <basename> "<summary>"`.
+- **Save** → write via `Write`, then `pkb-journal-append <path> "<summary>"`.
 - **Edit destination** → re-run classification with a different choice (ask which type).
 - **Cancel** → abort, no writes.
 
