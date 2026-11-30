@@ -47,11 +47,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1787759453,
-        "narHash": "sha256-xjNoVgHYi20QgCEVHAEmJHs9k2HXK0B+pgBNUleEylM=",
+        "lastModified": 1796044966,
+        "narHash": "sha256-7fOEHCMK2rpM9yoHbTmUwx0EgsNtFRwi1F5NK+KkpsU=",
         "owner": "Zebradil",
         "repo": "blebridge",
-        "rev": "f9db4cb5fc6991679457c275b4d90eaa7bb6ef7d",
+        "rev": "526c4892bb161a759cdeeef58d394a235ded44bd",
         "type": "github"
       },
       "original": {
