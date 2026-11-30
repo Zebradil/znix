@@ -1,4 +1,7 @@
-{ lib, ... }:
+{ config, lib, ... }:
+let
+  inherit (config.flake.lib) nixSettings;
+in
 {
   # Image for the ephemeral ARC runner pods of the homelab k3s cluster. Jobs
   # evaluate here and send builds to daddy's store as the untrusted `nixci` user,
@@ -51,6 +54,11 @@
               experimental-features = nix-command flakes
               # Single-user store owned by the runner user.
               build-users-group =
+              # Same caches as the hosts: the LAN kasha box first, so evaluation fetches and
+              # --skip-cached lookups stay on the LAN instead of going out to R2.
+              substituters = ${lib.concatStringsSep " " nixSettings.substituters}
+              trusted-public-keys = ${lib.concatStringsSep " " nixSettings.trusted-public-keys}
+              connect-timeout = ${toString nixSettings.connect-timeout}
             '';
 
             nss = pkgs.dockerTools.fakeNss.override {
