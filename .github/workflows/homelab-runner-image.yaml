@@ -1,9 +1,11 @@
 name: Homelab runner image
 
 # Builds the image for the homelab ARC runner pods and, on main, publishes it as
-# ghcr.io/zebradil/homelab-runner:{sha-<commit>,latest}. myks-homelab pins
-# `latest` by digest and Renovate follows it. The image is reproducible, so a
-# run that changes nothing in it re-pushes the same digest.
+# ghcr.io/zebradil/homelab-runner:{<version>,sha-<commit>,latest}. <version> is
+# the commit's UTC committer time as YYYY.MM.DD.HHMMSS: unique per commit and
+# ordered under Renovate's docker versioning, so myks-homelab pins it and
+# Renovate bumps it. The image is reproducible, so a run that changes nothing in
+# it re-pushes the same digest.
 
 on:
   pull_request:
@@ -80,10 +82,13 @@ jobs:
         id: push
         run: |
           set -euo pipefail
-          for tag in "sha-${GITHUB_SHA::12}" latest; do
+          version=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y.%m.%d.%H%M%S)
+          for tag in "$version" "sha-${GITHUB_SHA::12}" latest; do
             skopeo copy "docker-archive:result" "docker://$IMAGE:$tag"
           done
-          echo "digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE:latest")" >>"$GITHUB_OUTPUT"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE:$version")
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+          echo "Published \`$IMAGE:$version@$digest\`" >>"$GITHUB_STEP_SUMMARY"
 
       - name: Attest image
         if: github.event_name != 'pull_request'
