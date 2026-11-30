@@ -68,22 +68,6 @@
 
       hardware.enableRedistributableFirmware = true;
 
-      # blebridge substrate. The app itself is deployed later (DEFER-5); the OS
-      # only guarantees BLE + ANT+ access here.
-      hardware.bluetooth = {
-        enable = true;
-        powerOnBoot = true;
-        # BLE central features blebridge relies on need the experimental API.
-        settings.General.Experimental = true;
-      };
       environment.systemPackages = [ pkgs.usbutils ];
-
-      # ANT+ USB sticks are libusb userspace devices (no kernel driver). Grant
-      # non-root raw access so the blebridge service user can open them.
-      # 0fcf:1008 = ANTUSB2, 0fcf:1009 = ANTUSB-m.
-      services.udev.extraRules = ''
-        SUBSYSTEM=="usb", ATTRS{idVendor}=="0fcf", ATTRS{idProduct}=="1008", MODE="0660", GROUP="dialout", TAG+="uaccess"
-        SUBSYSTEM=="usb", ATTRS{idVendor}=="0fcf", ATTRS{idProduct}=="1009", MODE="0660", GROUP="dialout", TAG+="uaccess"
-      '';
     };
 }

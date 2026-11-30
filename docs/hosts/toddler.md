@@ -26,7 +26,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
   later only if bandwidth actually hurts.
 - **blebridge** — custom app: reads Bluetooth (BLE) treadmill data,
   re-transmits over ANT+. Runs as a **native systemd unit**
-  (`modules/hosts/toddler/blebridge.nix`), no Docker: the upstream flake's
+  (`modules/nixos/blebridge.nix`), no Docker: the upstream flake's
   `packages.x86_64-linux.blebridge-arm64` is a static-musl aarch64 binary
   (~5.7 MB) cross-built on the deployer, so the Pi never compiles Rust.
   Upstream keeps a container path for other users; it never bound this host
@@ -154,7 +154,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
 - **DEFER-4 — apt-proxy identity**: confirm what the current systemd service
   actually is (apt-cacher-ng? custom?) before modelling it in Nix.
 - **DEFER-5 — blebridge deployment**: RESOLVED. Deployed as a systemd unit
-  from the upstream flake (`modules/hosts/toddler/blebridge.nix`). Verified
+  from the upstream flake (`modules/nixos/blebridge.nix`). Verified
   end-to-end: treadmill `C1:5C:7A:44:82:BA` found and connected, ANT channel
   open broadcasting SDM pages as `device_number=12345`. Runs as root — the
   BlueZ D-Bus policy grants `GattCharacteristic1`/`LEAdvertisement1` to
@@ -192,7 +192,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
   Ethernet behind that same USB controller the box dropped off the LAN and
   wedged within seconds — no shutdown records, keyboard needed to recover.
   Fixed by `BLEBRIDGE_APP_ADAPTER = "hci0"` in
-  `modules/hosts/toddler/blebridge.nix`; the Link then takes what is left
+  `modules/hosts/toddler/configuration.nix`; the Link then takes what is left
   (`not_app` in blebridge's `assign_adapters`), so the dongle may renumber
   freely while hci0, the UART chip, never does.
 - **DEFER-9 — this box's USB tree is independently flaky**: `dwc2` logs a

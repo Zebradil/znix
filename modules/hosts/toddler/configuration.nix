@@ -10,8 +10,8 @@
         nix-settings # kasha binary cache substituter — avoids emulated rebuilds
         openssh
         pki
+        blebridge
         suok # lean admin user
-        toddler-blebridge
         toddler-hardware
       ];
 
@@ -24,6 +24,21 @@
         # router, to avoid a circular dependency when AdGuard is down or rebuilding.
         nameservers = [ "9.9.9.9" ];
       };
+
+      # The App Endpoint has to advertise from the onboard Broadcom radio.
+      # The ASUS BT500's RTL8761BU never sends LE Enhanced Connection Complete
+      # for connections to its own extended advertisement, so the kernel drops
+      # every ACL from the phone and GATT is dead air. On this board it is worse
+      # than useless: left to auto-assign with both radios present, blebridge
+      # put the App Endpoint on hci1 and the link threw "hci1: Unexpected
+      # advertising set terminated event" followed by a dwc2 USB reset. A 3B+
+      # carries its Ethernet on that same USB bus, so the box dropped off the
+      # LAN and wedged seconds into every boot.
+      #
+      # Only the App side is pinned: the Link then takes whatever is left
+      # (`not_app` in blebridge's assign_adapters), so the dongle may renumber
+      # freely while hci0, the UART chip, never does.
+      systemd.services.blebridge.environment.BLEBRIDGE_APP_ADAPTER = "hci0";
 
       system.stateVersion = "25.11";
 
