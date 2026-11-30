@@ -43,7 +43,7 @@ If `know_root` is missing or the script aborts, stop and surface the error.
 | `pkb-context` | (above) |
 | `pkb-fetch-youtube <URL>` | yt-dlp metadata + cleaned auto-sub transcript → JSON: `{id,title,channel,duration,upload_date,description,has_subs,transcript}`. Cleans `/tmp` after. |
 | `pkb-related <kw1> [kw2 …]` | §7 dedup scan → absolute paths, one per line. |
-| `pkb-journal-append <basename> <summary>` | Appends `- Captured [[<basename>]] — <summary>` under today's `## Log`, creating the journal file from `templates/daily.md` if missing. Prints the journal path on success. |
+| `pkb-journal-append <path> <summary>` | Appends `- Captured [<basename>](/<path>) — <summary>` under today's `## Log` (`<path>` relative to `KNOW_ROOT`), creating the journal file from `.kb/templates/daily.md` if missing. Prints the journal path on success. |
 
 These are the **only** bash invocations a skill should issue. Do not assemble equivalent inline pipelines — that defeats the purpose of allowlisting.
 
@@ -52,17 +52,17 @@ These are the **only** bash invocations a skill should issue. Do not assemble eq
 Walk in order. Stop at the first match you are **confident** about. If no branch is clearly correct, fall through to inbox.
 
 1. **Person** — content is primarily about or for one specific person.
-   → `$KNOW_ROOT/people/<kebab-name>.md`, base on `templates/person.md`.
+   → `$KNOW_ROOT/people/<kebab-name>.md`, base on `.kb/templates/person.md`.
 2. **Project** — actionable, time-bound, has a goal or open tasks; the user is *doing* something.
-   → `$KNOW_ROOT/projects/<kebab-slug>.md`, base on `templates/project.md`.
+   → `$KNOW_ROOT/projects/<kebab-slug>.md`, base on `.kb/templates/project.md`.
    → Cross-reference `project_slugs` from `pkb-context`. If a slug matches the topic with ≥0.7 token overlap, propose **append** to that file (or its `index.md`) instead of creating new.
 3. **Reference** — durable knowledge, not actionable, fits a clear domain.
-   → `$KNOW_ROOT/reference/<domain>/<kebab-slug>.md`, base on `templates/reference.md`.
+   → `$KNOW_ROOT/reference/<domain>/<kebab-slug>.md`, base on `.kb/templates/reference.md`.
    → `<domain>` must reuse an existing entry of `reference_domains` when possible. Only propose a new domain when nothing fits, and surface the new-domain choice in the preview.
 4. **Journal** — content is explicitly "what I did/observed today" with no broader durability.
    → append to today's journal via `pkb-journal-append`.
 5. **Inbox (default fallback)** — anything that is unclear, partially formed, or needs later triage.
-   → `$KNOW_ROOT/inbox/<TODAY>-<kebab-slug>.md`, base on `templates/inbox.md`.
+   → `$KNOW_ROOT/inbox/<TODAY>-<kebab-slug>.md`, base on `.kb/templates/inbox.md`.
 
 You **must** propose the destination and wait for user confirmation via `AskUserQuestion` (Save / Edit destination / Cancel; recommended path first). Never write without confirmation.
 
@@ -117,7 +117,7 @@ Pass 2–4 of the strongest topical keywords. For each match (other than the des
 
 ```
 ## Related
-- [[<basename-without-ext>]]
+- [<title>](/<path relative to KNOW_ROOT>)
 ```
 
 If any match looks **substantively duplicative** (same topic, >50% overlap), surface this in the preview and propose append-to-that-file as an alternative destination.
@@ -127,7 +127,7 @@ If any match looks **substantively duplicative** (same topic, >50% overlap), sur
 After a successful save (any destination except the journal itself):
 
 ```bash
-pkb-journal-append <basename-without-ext> "<one-line summary>"
+pkb-journal-append <path relative to KNOW_ROOT> "<one-line summary>"
 ```
 
 The script handles file creation, `## Log` section, and placement.
@@ -157,9 +157,9 @@ Then ask via `AskUserQuestion`:
 
 ## 10. Hard rules
 
-- Never write to `archive/` or `templates/`. Read-only.
-- Never include secrets, full email addresses, phone numbers, or physical addresses (per `KNOW_ROOT/CLAUDE.md`). If detected in the input, redact with `[redacted]` and warn in the preview.
-- Never run `git` commands inside `KNOW_ROOT` — `obsidian-git` handles commits.
+- Never write to `archive/` or `.kb/`. Read-only.
+- Never include secrets, full email addresses, phone numbers, or physical addresses (per `KNOW_ROOT/AGENTS.md`). If detected in the input, redact with `[redacted]` and warn in the preview.
+- Never run `git` commands inside `KNOW_ROOT`; the user commits.
 - Always show the preview. Never auto-write, even when the destination seems obvious.
 - Always substitute Templater placeholders manually. Never write raw `{{title}}` or `{{date:...}}` to disk.
 - Operate from any cwd. Use absolute paths everywhere.
