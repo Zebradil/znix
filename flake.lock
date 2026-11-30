@@ -275,11 +275,11 @@
       },
       "locked": {
         "dir": "pkgs/firefox-addons",
-        "lastModified": 1795924971,
-        "narHash": "sha256-DCsKD/mpzwRsPryb1rEVfTEi3tpR8bRQBn1bh/4GP6w=",
+        "lastModified": 1796011358,
+        "narHash": "sha256-c7B0X0k8Jo61Ou+sVjozOwnGEJqJ/wm3KYYutEFR5QI=",
         "owner": "rycee",
         "repo": "nur-expressions",
-        "rev": "f2a61a90972d0e46974cc8fdc1e54125646e3c54",
+        "rev": "27f0728ef325c41a7461534478bf933ba023a079",
         "type": "gitlab"
       },
       "original": {
@@ -1089,11 +1089,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795987713,
-        "narHash": "sha256-dvUtK3NqcNWzkqv7Av5txdFqw71MinwKxyhTMr6TjqE=",
+        "lastModified": 1795995060,
+        "narHash": "sha256-8Ah9kFS+skdcZBrT7AM9vx5+KAXgWzwUG9j1gWervfM=",
         "owner": "nklmilojevic",
         "repo": "sofka",
-        "rev": "d878bd35f9dc0e6b99834b9a964dd764c8317e88",
+        "rev": "7a6fde9633b8977bd85d30e1fddc253d293bbc54",
         "type": "github"
       },
       "original": {
