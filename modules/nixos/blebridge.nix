@@ -58,6 +58,27 @@
         environment.RUST_LOG = "info";
 
         serviceConfig = {
+          # bluetooth.service is "started" before bluetoothd finishes powering
+          # the adapters (powerOnBoot). blebridge's own set_powered(true) then
+          # collides with that and gets org.bluez.Error.Busy, failing the first
+          # start of every boot. Wait until each adapter reports Powered; give
+          # up after 20s and start anyway ("-": never block on a dead radio),
+          # leaving the rest to Restart.
+          ExecStartPre = "-${pkgs.writeShellScript "blebridge-wait-powered" ''
+            shopt -s nullglob
+            for _ in $(seq 20); do
+              ready=1
+              for dev in /sys/class/bluetooth/hci*; do
+                hci=''${dev##*/}
+                [[ $hci == *:* ]] && continue # connection nodes like hci0:256
+                [[ $(${pkgs.systemd}/bin/busctl get-property org.bluez "/org/bluez/$hci" org.bluez.Adapter1 Powered 2>/dev/null) == "b true" ]] || ready=0
+              done
+              ((ready)) && exit 0
+              sleep 1
+            done
+            echo "adapters not powered after 20s, starting anyway" >&2
+            exit 1
+          ''}";
           # x86_64-linux attributes holding static-musl binaries for each
           # target arch, so an x86_64 deployer builds either natively with no
           # emulation.
