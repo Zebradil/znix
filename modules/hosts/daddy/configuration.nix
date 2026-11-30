@@ -180,6 +180,21 @@
         environmentFile = config.sops.templates.kasha-env.path;
       };
       systemd.services.kasha.serviceConfig.MemoryMax = "3G";
+
+      # CI runners build here through ssh-ng as an untrusted user, which leaves
+      # no GC roots, so the daily full collection deleted every CI output and
+      # the next run rebuilt it all. Collect only when the disk runs low.
+      nix.gc.automatic = lib.mkForce false;
+      nix.settings = {
+        min-free = 50 * 1024 * 1024 * 1024;
+        max-free = 100 * 1024 * 1024 * 1024;
+        # The box evicts pulled-through paths (they are in no manifest), while
+        # Nix trusts a cached narinfo for 30 days by default. A stale entry
+        # 404s on its NAR, warns, falls back upstream, and never asks the box
+        # for the narinfo that would make it pull the path through again.
+        narinfo-cache-positive-ttl = 3600;
+      };
+
       # Plain HTTP only for the k3s nodes (junior, d1-d3): vmagent scrapes the
       # box by IP, masqueraded to its node IP, so monitoring does not depend on
       # DNS or caddy. Clients use caddy's HTTPS, so the write token never
