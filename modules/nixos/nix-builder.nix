@@ -21,7 +21,15 @@ let
 in
 {
   flake.modules.nixos.nix-builder-server =
-    { config, lib, ... }:
+    {
+      config,
+      lib,
+      options,
+      ...
+    }:
+    let
+      kvmFeatureConf = "/run/nix-kvm-system-feature.conf";
+    in
     {
       users.groups.nixremote = { };
       users.users.nixremote = {
@@ -45,6 +53,35 @@ in
 
       # Lets clients offload builds for the aarch64 RPi (toddler); emulated, slow.
       boot.binfmt.emulatedSystems = [ "aarch64-linux" ];
+
+      # NixOS lists `kvm` among the system features whether or not /dev/kvm
+      # exists. With SVM or VMX off in the firmware, a VM test still lands here
+      # and QEMU falls back to software emulation, too slow for the test
+      # driver's timeouts. Advertise `kvm` only while /dev/kvm exists, so such a
+      # build is refused at once with Nix's missing-feature error.
+      nix.settings.system-features = lib.mkForce (
+        lib.remove "kvm" (options.nix.settings.type.getSubOptions [ ]).system-features.default
+      );
+      # `!include` skips a missing file.
+      nix.extraOptions = "!include ${kvmFeatureConf}";
+      systemd.services.nix-kvm-system-feature = {
+        description = "Advertise the kvm system feature when /dev/kvm exists";
+        wantedBy = [ "nix-daemon.service" ];
+        before = [ "nix-daemon.service" ];
+        after = [ "systemd-modules-load.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          if [ -c /dev/kvm ]; then
+            echo "extra-system-features = kvm" > ${kvmFeatureConf}
+          else
+            echo "/dev/kvm is missing: not advertising the kvm system feature" >&2
+            : > ${kvmFeatureConf}
+          fi
+        '';
+      };
     };
 
   flake.modules.nixos.nix-builder-client =
