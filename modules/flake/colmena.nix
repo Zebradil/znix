@@ -10,6 +10,8 @@ let
   # host -> system, the single source of truth used by `mkNixos`.
   systemMap = config.flake.nixosSystemMap;
 
+  # `always-on` marks hosts that stay powered, so `--on @always-on` skips the
+  # ones that may be off (lenovo) instead of waiting on them.
   deployMeta = {
     # toddler = {
     #   targetHost = "toddler";
@@ -21,7 +23,10 @@ let
     junior = {
       targetHost = config.flake.nixosConfigurations.junior.config.znix.k3sNode.selfLan;
       targetUser = "suok";
-      tags = [ "server" ];
+      tags = [
+        "server"
+        "always-on"
+      ];
     };
     daddy = {
       targetHost = lib.head (
@@ -30,7 +35,10 @@ let
         )
       );
       targetUser = "suok";
-      tags = [ "appliance" ];
+      tags = [
+        "appliance"
+        "always-on"
+      ];
     };
     # DHCP on WiFi or ethernet; the router's lenovo.lan follows only one
     # lease, so use the mDNS name the host publishes.
@@ -48,6 +56,7 @@ let
     tags = [
       "k3s"
       "agent"
+      "always-on"
     ];
   });
 

@@ -23,6 +23,9 @@ in
             "~/.orbstack/ssh/config"
             "conf.d/*"
           ];
+          # An mDNS name of a host that is off never resolves; without a
+          # bound, ssh (and colmena through it) waits for minutes.
+          settings."*.local".ConnectTimeout = 10;
         };
       };
       impermanence = lib.mkIf (config.znix.impermanence.enable or false) {
