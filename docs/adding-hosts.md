@@ -42,5 +42,6 @@
 
 7. **Register for remote deploy** (if the host is deployed over SSH): add an entry
    to `deployMeta` in `modules/flake/colmena.nix` (`targetHost`, `targetUser`,
-   `tags`). Then `colmena apply --on <hostname>`. See
+   `tags`; add `always-on` unless the host is sometimes powered off). Then
+   `colmena apply --on <hostname>`. See
    [ADR-0003](adr/0003-colmena-deploy.md).
