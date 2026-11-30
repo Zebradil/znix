@@ -194,6 +194,15 @@
         # for the narinfo that would make it pull the path through again.
         narinfo-cache-positive-ttl = 3600;
       };
+      # Without the nix.gc timer nothing deletes old system generations, and
+      # low-disk collection cannot free what they still reference. This only
+      # drops the profile links; min-free collection frees the paths later.
+      systemd.services.prune-system-generations = {
+        description = "Keep the last 10 system generations";
+        startAt = "daily";
+        serviceConfig.Type = "oneshot";
+        script = "${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system --delete-generations +10";
+      };
 
       # Plain HTTP only for the k3s nodes (junior, d1-d3): vmagent scrapes the
       # box by IP, masqueraded to its node IP, so monitoring does not depend on
