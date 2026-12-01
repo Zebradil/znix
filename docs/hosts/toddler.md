@@ -24,17 +24,17 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
 - **apt-cacher-ng** — **DROPPED.** Only 2 consumers, unstable, no attachment.
   Not migrated. 2 Ubuntu machines will hit upstream mirrors directly. Re-add
   later only if bandwidth actually hurts.
-- **blebridge** — custom app: reads Bluetooth (BLE) treadmill data,
+- **ftms-bridge** — custom app: reads Bluetooth (BLE) treadmill data,
   re-transmits over ANT+. Runs as a **native systemd unit**
-  (`modules/nixos/blebridge.nix`), no Docker: the upstream flake's
-  `packages.x86_64-linux.blebridge-arm64` is a static-musl aarch64 binary
+  (`modules/nixos/ftms-bridge.nix`), no Docker: the upstream flake's
+  `packages.x86_64-linux.ftms-bridge-arm64` is a static-musl aarch64 binary
   (~5.7 MB) cross-built on the deployer, so the Pi never compiles Rust.
   Upstream keeps a container path for other users; it never bound this host
-  (see blebridge's `docs/adr/0001-rust-rewrite.md`). App Endpoint pinned to
+  (see ftms-bridge's `docs/adr/0001-rust-rewrite.md`). App Endpoint pinned to
   hci0 — see DEFER-7 and DEFER-8. Starts at boot and restarts on failure, but
   rate-limited to 5 starts/hour: an occasional crash self-heals, a crash loop
   parks the unit in `failed` rather than resetting USB (and with it Ethernet)
-  forever. Recover with `systemctl reset-failed blebridge`.
+  forever. Recover with `systemctl reset-failed ftms-bridge`.
 
 ## Current hardware (read off the box via SSH)
 
@@ -42,7 +42,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
 - 32 GB SD: 19 GB used, ~9 GB free.
 - USB: **ANT+** `0fcf:1008 Dynastream ANTUSB2 Stick`; **two BT dongles**
   `0b05:190e ASUS USB-BT500` + `0a12:0001 CSR` (adapters hci1/hci2).
-- Both AdGuard and blebridge run under Docker (`unless-stopped`).
+- Both AdGuard and ftms-bridge run under Docker (`unless-stopped`).
 
 ## Hardware / platform
 
@@ -153,8 +153,8 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
   deploy/SSH reach. Deferred, not required for the LAN DNS role.
 - **DEFER-4 — apt-proxy identity**: confirm what the current systemd service
   actually is (apt-cacher-ng? custom?) before modelling it in Nix.
-- **DEFER-5 — blebridge deployment**: RESOLVED. Deployed as a systemd unit
-  from the upstream flake (`modules/nixos/blebridge.nix`). Verified
+- **DEFER-5 — ftms-bridge deployment**: RESOLVED. Deployed as a systemd unit
+  from the upstream flake (`modules/nixos/ftms-bridge.nix`). Verified
   end-to-end: treadmill `C1:5C:7A:44:82:BA` found and connected, ANT channel
   open broadcasting SDM pages as `device_number=12345`. Runs as root — the
   BlueZ D-Bus policy grants `GattCharacteristic1`/`LEAdvertisement1` to
@@ -183,17 +183,17 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
       property here. **Do not bother with a device-tree overlay for it**: one
       was tried, the value never survived to the controller, and it forced a
       118 MB repack of the whole arm64 dtb tree into `/boot` per generation.
-    - **Waking hci0 changed blebridge's adapter assignment**, which is what
+    - **Waking hci0 changed ftms-bridge's adapter assignment**, which is what
       actually took the host down. See DEFER-8.
-- **DEFER-8 — blebridge must pin the App Endpoint to hci0**: with both radios
-  present, blebridge auto-assigned Link→hci0 and App Endpoint→**hci1**. The
+- **DEFER-8 — ftms-bridge must pin the App Endpoint to hci0**: with both radios
+  present, ftms-bridge auto-assigned Link→hci0 and App Endpoint→**hci1**. The
   RTL8761BU then threw `hci1: Unexpected advertising set terminated event`
   followed by `usb 1-1.3: reset ... using dwc2`, and since a 3B+ carries its
   Ethernet behind that same USB controller the box dropped off the LAN and
   wedged within seconds — no shutdown records, keyboard needed to recover.
-  Fixed by `BLEBRIDGE_APP_ADAPTER = "hci0"` in
+  Fixed by `FTMS_BRIDGE_APP_ADAPTER = "hci0"` in
   `modules/hosts/toddler/configuration.nix`; the Link then takes what is left
-  (`not_app` in blebridge's `assign_adapters`), so the dongle may renumber
+  (`not_app` in ftms-bridge's `assign_adapters`), so the dongle may renumber
   freely while hci0, the UART chip, never does.
 - **DEFER-9 — this box's USB tree is independently flaky**: `dwc2` logs a
   steady stream of `hcint 0x00000402`, devices reset and re-enumerate mid-boot,

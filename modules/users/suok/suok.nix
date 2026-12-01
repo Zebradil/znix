@@ -28,7 +28,7 @@ _: {
         shell = pkgs.bash;
         extraGroups = [
           "wheel" # sudo group membership (NOPASSWD granted via extraRules above)
-          "dialout" # ANT+ USB access for manual blebridge testing
+          "dialout" # ANT+ USB access for manual ftms-bridge testing
         ];
         openssh.authorizedKeys.keys = lib.splitString "\n" (builtins.readFile ../zebradil/ssh.pub);
       };

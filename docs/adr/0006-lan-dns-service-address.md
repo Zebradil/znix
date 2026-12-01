@@ -97,7 +97,7 @@ Two further consequences fall out of it:
   existed only to spare an SD card (DEFER-1), and 90 days is what answers "does
   our query volume fit NextDNS's 300k/month free tier" if off-LAN filtering for
   family devices is ever pursued.
-- `toddler` keeps `blebridge`, which is physically bound to it (onboard hci0 plus
+- `toddler` keeps `ftms-bridge`, which is physically bound to it (onboard hci0 plus
   the ANT+ stick, next to the treadmill). It is dropped from CI, since the box is
   going back to Raspbian.
 - Short-form feed blocking (YouTube Shorts, Instagram Reels, TikTok's feed) is

@@ -10,7 +10,7 @@
         nix-settings # kasha binary cache substituter — avoids emulated rebuilds
         openssh
         pki
-        blebridge
+        ftms-bridge
         suok # lean admin user
         toddler-hardware
       ];
@@ -29,16 +29,16 @@
       # The ASUS BT500's RTL8761BU never sends LE Enhanced Connection Complete
       # for connections to its own extended advertisement, so the kernel drops
       # every ACL from the phone and GATT is dead air. On this board it is worse
-      # than useless: left to auto-assign with both radios present, blebridge
+      # than useless: left to auto-assign with both radios present, ftms-bridge
       # put the App Endpoint on hci1 and the link threw "hci1: Unexpected
       # advertising set terminated event" followed by a dwc2 USB reset. A 3B+
       # carries its Ethernet on that same USB bus, so the box dropped off the
       # LAN and wedged seconds into every boot.
       #
       # Only the App side is pinned: the Link then takes whatever is left
-      # (`not_app` in blebridge's assign_adapters), so the dongle may renumber
+      # (`not_app` in ftms-bridge's assign_adapters), so the dongle may renumber
       # freely while hci0, the UART chip, never does.
-      systemd.services.blebridge.environment.BLEBRIDGE_APP_ADAPTER = "hci0";
+      systemd.services.ftms-bridge.environment.FTMS_BRIDGE_APP_ADAPTER = "hci0";
 
       system.stateVersion = "25.11";
 

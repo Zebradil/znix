@@ -11,7 +11,6 @@
         rust-overlay.follows = "rust-overlay";
       };
     };
-    blebridge.url = "github:Zebradil/blebridge";
     colmena = {
       url = "github:zhaofengli/colmena";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -27,6 +26,7 @@
     };
     flake-file.url = "github:denful/flake-file";
     flake-parts.url = "github:hercules-ci/flake-parts";
+    ftms-bridge.url = "github:Zebradil/ftms-bridge";
     gke-kubeconfiger = {
       url = "github:Zebradil/gke-kubeconfiger";
       inputs.nixpkgs.follows = "nixpkgs";

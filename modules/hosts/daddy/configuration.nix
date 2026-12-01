@@ -19,7 +19,7 @@
     {
       imports =
         (with inputs.self.modules.nixos; [
-          blebridge
+          ftms-bridge
           boot
           cloudflare-dynamic-dns
           daddy-builder-metrics

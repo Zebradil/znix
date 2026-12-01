@@ -1,19 +1,19 @@
 { inputs, ... }:
 {
-  # Not `follows`-ing nixpkgs: blebridge builds static-musl binaries through
+  # Not `follows`-ing nixpkgs: ftms-bridge builds static-musl binaries through
   # crane + pkgsCross with hand-tuned RUSTFLAGS (see its flake.nix).
   # Repointing that at znix's nixpkgs risks breaking the cross toolchain for no
   # runtime gain -- the result is a single statically linked file either way.
-  flake-file.inputs.blebridge.url = "github:Zebradil/blebridge";
+  flake-file.inputs.ftms-bridge.url = "github:Zebradil/ftms-bridge";
 
-  # blebridge: bridges the BLE FTMS treadmill to ANT+ watches and, given a
+  # ftms-bridge: bridges the BLE FTMS treadmill to ANT+ watches and, given a
   # second advertising-capable Bluetooth adapter, to mobile apps. With a single
   # adapter it runs in Degraded Mode: App Endpoint off, ANT+ bridging intact.
   #
   # Deployed as a native systemd unit rather than the container the upstream
-  # repo ships. blebridge's ADR 0001 keeps Docker so *other users* can run it;
+  # repo ships. ftms-bridge's ADR 0001 keeps Docker so *other users* can run it;
   # it never required the owner's own host to.
-  flake.modules.nixos.blebridge =
+  flake.modules.nixos.ftms-bridge =
     { pkgs, ... }:
     let
       arch = if pkgs.stdenv.hostPlatform.isAarch64 then "arm64" else "amd64";
@@ -22,7 +22,7 @@
       hardware.bluetooth = {
         enable = true;
         powerOnBoot = true;
-        # BLE central features blebridge relies on need the experimental API.
+        # BLE central features ftms-bridge relies on need the experimental API.
         settings.General.Experimental = true;
       };
 
@@ -34,13 +34,13 @@
         SUBSYSTEM=="usb", ATTRS{idVendor}=="0fcf", ATTRS{idProduct}=="1009", MODE="0660", GROUP="dialout", TAG+="uaccess"
       '';
 
-      systemd.services.blebridge = {
+      systemd.services.ftms-bridge = {
         description = "BLE FTMS treadmill bridge (ANT+ broadcaster + BLE app endpoint)";
         # An occasional crash should self-heal; a crash *loop* must not: every
         # start resets the Bluetooth dongle, and on toddler those USB resets
         # took Ethernet down with them (docs/hosts/toddler.md, DEFER-9). More
         # than 5 starts in an hour and systemd parks the unit in `failed` for
-        # good -- recover with `systemctl reset-failed blebridge`. The window
+        # good -- recover with `systemctl reset-failed ftms-bridge`. The window
         # is an hour, not the default 10s, so a slow loop (a crash every few
         # minutes) trips it too instead of resetting USB forever.
         unitConfig = {
@@ -61,7 +61,7 @@
           # x86_64-linux attributes holding static-musl binaries for each
           # target arch, so an x86_64 deployer builds either natively with no
           # emulation.
-          ExecStart = "${inputs.blebridge.packages.x86_64-linux."blebridge-${arch}"}/bin/blebridge";
+          ExecStart = "${inputs.ftms-bridge.packages.x86_64-linux."ftms-bridge-${arch}"}/bin/ftms-bridge";
 
           # ponytail: runs as root, as the container did. The BlueZ D-Bus policy
           # grants send_interface for GattCharacteristic1/GattDescriptor1/
@@ -81,7 +81,7 @@
           ProtectKernelModules = true;
           ProtectControlGroups = true;
 
-          # Crash-only, per blebridge's ADR 0001: subsystems retry transient
+          # Crash-only, per ftms-bridge's ADR 0001: subsystems retry transient
           # errors themselves and anything unexpected exits the process. So a
           # non-zero exit is worth retrying: a boot race (hci0 not yet up, ANT+
           # stick not yet enumerated) clears on the next attempt. The rate limit
