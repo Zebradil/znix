@@ -2,6 +2,14 @@ _: {
   flake.modules.homeManager.git =
     { config, ... }:
     {
+      # git-hooks.nix installs the hook into the shared .git/hooks, but links
+      # .pre-commit-config.yaml only into the checkout that entered the
+      # devShell; other worktrees then fail every commit. CI runs the checks.
+      home.sessionVariables = {
+        PREK_ALLOW_NO_CONFIG = "1";
+        PRE_COMMIT_ALLOW_NO_CONFIG = "1";
+      };
+
       programs = {
         git = {
           enable = true;
