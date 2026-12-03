@@ -14,6 +14,7 @@ let
   # under ~/code from there.
   workdir = "/home/agent/code/github.com/zebradil/know";
   claudeConfigDir = "/home/agent/.config/personal-claude";
+  githubTokenFile = "/run/agent-box/github-token";
   ownerKeys = lib.splitString "\n" (lib.fileContents ../../users/zebradil/ssh.pub);
 in
 {
@@ -44,6 +45,14 @@ in
         source = "/nix/store";
         mountPoint = "/nix/.ro-store";
       }
+      {
+        # daddy renews the GitHub token here every 30 minutes.
+        proto = "virtiofs";
+        tag = "agent-box";
+        source = vm.shareDir;
+        mountPoint = "/run/agent-box";
+        readOnly = true;
+      }
     ];
     # Relative images live in /var/lib/microvms/<name> on daddy's SSD.
     volumes = [
@@ -53,7 +62,7 @@ in
         size = 48 * 1024;
       }
       {
-        # tailscale and sshd state; the root filesystem is rebuilt every boot.
+        # sshd host keys; the root filesystem is rebuilt every boot.
         image = "var-lib.img";
         mountPoint = "/var/lib";
         size = 2 * 1024;
@@ -129,11 +138,30 @@ in
     connect-timeout = 5;
   };
 
+  # The token rotates hourly, so git and gh read it on every call instead of
+  # from an environment variable set once per session.
+  programs.git = {
+    enable = true;
+    config = {
+      credential."https://github.com".helper =
+        "!f() { test \"$1\" = get && echo username=x-access-token && echo \"password=$(cat ${githubTokenFile})\"; }; f";
+      # SSH has no key here; repos cloned by SSH URL go through the token too.
+      url."https://github.com/".insteadOf = "git@github.com:";
+      user = {
+        name = "zebradil-agent-box[bot]";
+        email = "364200553+zebradil-agent-box[bot]@users.noreply.github.com";
+      };
+    };
+  };
+
   environment.systemPackages = with pkgs; [
     curl
     fd
-    gh
-    git
+    (writeShellScriptBin "gh" ''
+      GH_TOKEN=$(cat ${githubTokenFile})
+      export GH_TOKEN
+      exec ${lib.getExe gh} "$@"
+    '')
     jq
     ripgrep
     tmux

@@ -31,10 +31,75 @@
           mem = 8 * 1024;
           # The VM is the boundary for rw.
           permissionMode = "bypassPermissions";
+          # Narrowed at mint time; never above what the App was granted.
+          # No `workflows`: a workflow edit could dump the repos' CI secrets.
+          githubPermissions = {
+            contents = "write";
+            pull_requests = "write";
+            issues = "write";
+            actions = "read";
+            checks = "read";
+            statuses = "read";
+            metadata = "read";
+          };
         };
       };
       lanUplink = "enp6s0";
       k3sApi = "192.168.0.100";
+
+      # GitHub App zebradil-agent-box, owned by Zebradil and installed on the
+      # repos agents may touch. Its key stays here: inside a VM it would mint
+      # tokens with every right the App has.
+      github = {
+        clientId = "Iv23lidfZ1DYXJOAMumm";
+        installationId = "188448214";
+      };
+      # Per-VM read-only virtiofs share that carries the current token.
+      shareDir = name: "/run/agent-box/${name}";
+
+      # Installation tokens live one hour; the timer renews every 30 minutes.
+      githubToken = pkgs.writeShellApplication {
+        name = "agent-box-github-token";
+        runtimeInputs = with pkgs; [
+          coreutils
+          curl
+          jq
+          openssl
+        ];
+        text = ''
+          b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+          now=$(date +%s)
+          header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
+          # iat 60 s back for clock drift; exp at most 10 minutes ahead.
+          payload=$(jq -cn --argjson now "$now" --arg iss ${github.clientId} \
+            '{iat: ($now - 60), exp: ($now + 540), iss: $iss}' | b64url)
+          sig=$(printf '%s.%s' "$header" "$payload" \
+            | openssl dgst -sha256 -sign "$CREDENTIALS_DIRECTORY/app-key" | b64url)
+          jwt="$header.$payload.$sig"
+
+          mint() {
+            local dir=$1 permissions=$2 token
+            token=$(curl -fsS -X POST \
+              -H "Authorization: Bearer $jwt" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              --data "$permissions" \
+              https://api.github.com/app/installations/${github.installationId}/access_tokens \
+              | jq -er .token)
+            mkdir -p "$dir"
+            printf '%s' "$token" >"$dir/.github-token.tmp"
+            chmod 0444 "$dir/.github-token.tmp"
+            mv -f "$dir/.github-token.tmp" "$dir/github-token"
+          }
+          ${lib.concatStrings (
+            lib.mapAttrsToList (name: vm: ''
+              mint ${shareDir name} ${
+                lib.escapeShellArg (builtins.toJSON { permissions = vm.githubPermissions; })
+              }
+            '') vms
+          )}
+        '';
+      };
 
       # mangle PREROUTING runs before routing, so one chain covers traffic to
       # the LAN, to the tailnet through daddy's tailscale0 (tailscaled's own
@@ -86,6 +151,7 @@
           inherit inputs;
           vm = vm // {
             inherit name hostAddress;
+            shareDir = shareDir name;
           };
         };
         config = ./_agent-box-guest.nix;
@@ -130,9 +196,37 @@
         };
       };
 
+      sops.secrets.agent-box-github-app-key.sopsFile = ../../../secrets/hosts/daddy.yaml;
+
+      systemd.tmpfiles.rules = lib.mapAttrsToList (name: _: "d ${shareDir name} 0755 root root -") vms;
+
+      systemd.timers.agent-box-github-token = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnActiveSec = "0";
+          OnUnitActiveSec = "30min";
+        };
+      };
+
       # Fail closed: a VM starts only once the egress chain is in place, and
       # stops when the chain goes away.
       systemd.services = {
+        agent-box-github-token = {
+          description = "Mint GitHub App installation tokens for agent-box VMs";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${githubToken}/bin/agent-box-github-token";
+            LoadCredential = [ "app-key:${config.sops.secrets.agent-box-github-app-key.path}" ];
+            ReadWritePaths = [ "/run/agent-box" ];
+            ProtectSystem = "strict";
+            ProtectHome = true;
+            PrivateTmp = true;
+            NoNewPrivileges = true;
+          };
+        };
+
         agent-box-egress = {
           description = "Egress filter for agent-box VMs";
           serviceConfig = {
@@ -147,7 +241,12 @@
         name: _:
         lib.nameValuePair "microvm@${name}" {
           requires = [ "agent-box-egress.service" ];
-          after = [ "agent-box-egress.service" ];
+          # A failed first mint must not keep the VM down; the timer retries.
+          wants = [ "agent-box-github-token.service" ];
+          after = [
+            "agent-box-egress.service"
+            "agent-box-github-token.service"
+          ];
           # The overlay's Nix database does not survive a reboot (see
           # _agent-box-guest.nix); microvm.nix recreates the image empty.
           serviceConfig.ExecStartPre = [
