@@ -44,6 +44,9 @@ in
         tag = "ro-store";
         source = "/nix/store";
         mountPoint = "/nix/.ro-store";
+        # virtiofsd runs as root on daddy: without --readonly, root in the VM
+        # could rewrite daddy's own store. The overlay's lower layer only reads.
+        readOnly = true;
       }
       {
         # daddy renews the GitHub token here every 30 minutes.
@@ -197,29 +200,48 @@ in
   systemd.services.claude-remote-control = {
     description = "Claude Code Remote Control server (${vm.name})";
     wantedBy = [ "multi-user.target" ];
-    after = [ "network-online.target" ];
-    wants = [ "network-online.target" ];
+    # home-manager-agent writes settings.json and the CLAUDE.md, skills and
+    # hooks links the server reads at start.
+    after = [
+      "network-online.target"
+      "home-manager-agent.service"
+    ];
+    wants = [
+      "network-online.target"
+      "home-manager-agent.service"
+    ];
     unitConfig = {
       ConditionPathIsDirectory = "${workdir}/.git";
       ConditionPathExists = "${claudeConfigDir}/.credentials.json";
     };
-    # Claude's Bash tool inherits this PATH.
-    environment.PATH = lib.mkForce "/etc/profiles/per-user/agent/bin:/run/current-system/sw/bin";
+    environment = {
+      # Claude's Bash tool inherits this PATH.
+      PATH = lib.mkForce "/etc/profiles/per-user/agent/bin:/run/current-system/sw/bin";
+      # home.sessionVariables reach login shells only; the pkb-* helpers
+      # otherwise fall back to the owner's laptop path.
+      KNOW_ROOT = workdir;
+    };
     serviceConfig = {
       User = "agent";
       Group = "users";
       WorkingDirectory = workdir;
       # Without a terminal, an untrusted workdir makes the server exit with
-      # "Workspace not trusted".
+      # "Workspace not trusted". .claude.json also holds the login, so an
+      # unreadable file fails the start instead of being replaced.
       ExecStartPre = pkgs.writeShellScript "claude-trust-workdir" ''
+        set -euo pipefail
         state=${claudeConfigDir}/.claude.json
-        tmp=$(mktemp)
-        ${lib.getExe pkgs.jq} --arg p ${workdir} \
-          '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' \
-          "$state" >"$tmp" 2>/dev/null \
-          || ${lib.getExe pkgs.jq} -n --arg p ${workdir} '{projects: {($p): {hasTrustDialogAccepted: true}}}' >"$tmp"
-        install -m 0600 "$tmp" "$state"
-        rm -f "$tmp"
+        tmp=$(mktemp "$state.XXXXXX")
+        trap 'rm -f "$tmp"' EXIT
+        if [ -s "$state" ]; then
+          ${lib.getExe pkgs.jq} --arg p ${workdir} \
+            '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' \
+            "$state" >"$tmp"
+        else
+          ${lib.getExe pkgs.jq} -n --arg p ${workdir} '{projects: {($p): {hasTrustDialogAccepted: true}}}' >"$tmp"
+        fi
+        chmod 0600 "$tmp"
+        mv -f "$tmp" "$state"
       '';
       ExecStart = "/etc/profiles/per-user/agent/bin/claude remote-control --spawn same-dir --name ${vm.name}";
       # The server exits after about 10 minutes without network.

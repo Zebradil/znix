@@ -7,7 +7,8 @@
 
   # Agent box: microVMs that run AI coding agents unattended, one VM per
   # permission profile. Root inside a VM is not root here; the VM reaches the
-  # internet but not the LAN, the tailnet or daddy itself (DNS aside).
+  # internet but not the LAN, the tailnet or daddy itself, except DNS to
+  # daddy, ICMP to the LAN and the k3s API (see the egress chain).
   flake.modules.nixos.daddy-agent-box =
     {
       config,
@@ -105,6 +106,8 @@
       # the LAN, to the tailnet through daddy's tailscale0 (tailscaled's own
       # ts-forward chain would accept it) and to daddy's own addresses.
       # mangle cannot REJECT, so blocked connections time out.
+      # The FORWARD rule keeps the VMs unreachable from the LAN: with
+      # forwarding on, a LAN host routing 10.77.0.0/24 via daddy would get in.
       egress = pkgs.writeShellApplication {
         name = "agent-box-egress";
         runtimeInputs = [ config.networking.firewall.package ];
@@ -115,18 +118,27 @@
             iptables -w -t mangle -F "$chain" 2>/dev/null || true
             iptables -w -t mangle -X "$chain" 2>/dev/null || true
             while ip6tables -w -t mangle -D PREROUTING -i vm-+ -j DROP 2>/dev/null; do :; done
+            while iptables -w -t mangle -D FORWARD -o vm-+ -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP 2>/dev/null; do :; done
           }
           up() {
             down
             iptables -w -t mangle -N "$chain"
             iptables -w -t mangle -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-            iptables -w -t mangle -A "$chain" ! -s ${subnet} -j DROP
-            # Egress audit trail: every new connection, allowed or not.
-            iptables -w -t mangle -A "$chain" -m conntrack --ctstate NEW \
-              -m limit --limit 60/min --limit-burst 200 -j LOG --log-prefix "agent-box: "
+            # INVALID packets skip NAT and would leave with a 10.77 source.
+            iptables -w -t mangle -A "$chain" -m conntrack --ctstate INVALID -j DROP
+            # Each VM only with its own address, so logs name the right VM.
+            ${lib.concatStrings (
+              lib.mapAttrsToList (_: vm: ''
+                iptables -w -t mangle -A "$chain" -i ${vm.id} ! -s ${vm.address}/32 -j DROP
+              '') vms
+            )}
+            # dnsmasq logs every query, so DNS stays out of the rate-limited log.
             for proto in udp tcp; do
               iptables -w -t mangle -A "$chain" -p "$proto" -d ${hostAddress} --dport 53 -j RETURN
             done
+            # Egress audit trail: every other new connection, allowed or not.
+            iptables -w -t mangle -A "$chain" -m conntrack --ctstate NEW \
+              -m limit --limit 60/min --limit-burst 200 -j LOG --log-prefix "agent-box: "
             # Network debugging on the LAN.
             iptables -w -t mangle -A "$chain" -p icmp -d 192.168.0.0/16 -j RETURN
             iptables -w -t mangle -A "$chain" -p tcp -d ${k3sApi} --dport 6443 -j RETURN
@@ -136,6 +148,7 @@
             done
             # VMs get no IPv6.
             ip6tables -w -t mangle -I PREROUTING -i vm-+ -j DROP
+            iptables -w -t mangle -I FORWARD -o vm-+ -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP
             # Jump last, so traffic never meets a half-built chain.
             iptables -w -t mangle -I PREROUTING -i vm-+ -j "$chain"
           }
