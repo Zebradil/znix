@@ -22,6 +22,7 @@
           ftms-bridge
           boot
           cloudflare-dynamic-dns
+          daddy-agent-box
           daddy-builder-metrics
           daddy-buildkit
           daddy-disko

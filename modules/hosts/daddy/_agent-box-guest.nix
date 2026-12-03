@@ -1,0 +1,204 @@
+# Guest side of an agent-box VM: an unprivileged `agent` user running a
+# Claude Code Remote Control server. Instantiated per profile by
+# daddy-agent-box (agent-box.nix), which passes `vm` through specialArgs.
+{
+  config,
+  lib,
+  pkgs,
+  inputs,
+  vm,
+  ...
+}:
+let
+  # The task repository sessions start in; agents change into sibling repos
+  # under ~/code from there.
+  workdir = "/home/agent/code/github.com/zebradil/know";
+  claudeConfigDir = "/home/agent/.config/personal-claude";
+  ownerKeys = lib.splitString "\n" (lib.fileContents ../../users/zebradil/ssh.pub);
+in
+{
+  imports = [
+    inputs.microvm.nixosModules.microvm
+    inputs.self.modules.nixos.home-manager
+    # Declares home.persistence, which the claude home module always sets.
+    inputs.self.modules.nixos.impermanence
+  ];
+
+  microvm = {
+    hypervisor = "cloud-hypervisor";
+    inherit (vm) vcpu mem;
+    # Sizes are ceilings: free page reporting hands unused guest pages back
+    # to daddy.
+    balloon = true;
+    vsock.cid = vm.cid;
+    interfaces = [
+      {
+        type = "tap";
+        inherit (vm) id mac;
+      }
+    ];
+    shares = [
+      {
+        proto = "virtiofs";
+        tag = "ro-store";
+        source = "/nix/store";
+        mountPoint = "/nix/.ro-store";
+      }
+    ];
+    # Relative images live in /var/lib/microvms/<name> on daddy's SSD.
+    volumes = [
+      {
+        image = "home.img";
+        mountPoint = "/home";
+        size = 48 * 1024;
+      }
+      {
+        # tailscale and sshd state; the root filesystem is rebuilt every boot.
+        image = "var-lib.img";
+        mountPoint = "/var/lib";
+        size = 2 * 1024;
+      }
+      {
+        # The Nix database forgets this layer on reboot, so daddy deletes the
+        # image before every start (see agent-box.nix).
+        image = "nix-store-overlay.img";
+        mountPoint = config.microvm.writableStoreOverlay;
+        size = 32 * 1024;
+      }
+    ];
+    writableStoreOverlay = "/nix/.rw-store";
+  };
+
+  networking = {
+    hostName = vm.name;
+    useNetworkd = true;
+    useDHCP = false;
+    # Only the owner, through daddy (ssh -J daddy agent@<address>).
+    firewall.allowedTCPPorts = [ 22 ];
+  };
+  systemd.network.networks."10-uplink" = {
+    matchConfig.MACAddress = vm.mac;
+    address = [ "${vm.address}/32" ];
+    routes = [
+      {
+        Destination = "${vm.hostAddress}/32";
+        GatewayOnLink = true;
+      }
+      {
+        Destination = "0.0.0.0/0";
+        Gateway = vm.hostAddress;
+        GatewayOnLink = true;
+      }
+    ];
+    # daddy's dnsmasq, which logs every query.
+    networkConfig.DNS = [ vm.hostAddress ];
+  };
+
+  services.openssh = {
+    enable = true;
+    hostKeys = [
+      {
+        path = "/var/lib/ssh/ssh_host_ed25519_key";
+        type = "ed25519";
+      }
+    ];
+    settings = {
+      PasswordAuthentication = false;
+      KbdInteractiveAuthentication = false;
+      PermitRootLogin = "prohibit-password";
+    };
+  };
+
+  users.mutableUsers = false;
+  # The owner signs in as agent for the claude.ai login and repo clones, and
+  # as root for maintenance. agent itself has no sudo.
+  users.users.root.openssh.authorizedKeys.keys = ownerKeys;
+  users.users.agent = {
+    isNormalUser = true;
+    openssh.authorizedKeys.keys = ownerKeys;
+  };
+
+  nix.settings = {
+    experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
+    # kasha's LAN box is unreachable from the VM, so only the public caches.
+    substituters = [ "https://znix.zebradil.dev" ];
+    trusted-public-keys = [ "znix.zebradil.dev:nvr0OQFRddbHGopQbyLbLXQnntFBDKp23tqQq+msppw=" ];
+    connect-timeout = 5;
+  };
+
+  environment.systemPackages = with pkgs; [
+    curl
+    fd
+    gh
+    git
+    jq
+    ripgrep
+    tmux
+  ];
+
+  home-manager = {
+    useGlobalPkgs = true;
+    useUserPackages = true;
+    users.agent = {
+      imports = with inputs.self.modules.homeManager; [
+        claude-options
+        claude
+        claude-ponytail-options
+        claude-ponytail
+        lsp
+      ];
+      home.stateVersion = "26.11";
+      # The default Atlassian server is the owner's work tool; the VM gets no MCP servers.
+      znix.mcpServers = lib.mkForce { };
+      znix.claude = {
+        ponytail.enable = true;
+        profiles.personal = inputs.self.lib.claude.mkPersonalProfile {
+          settings.permissions.defaultMode = vm.permissionMode;
+        };
+      };
+    };
+  };
+
+  # Remote Control needs a claude.ai login (setup-token cannot do it) and a
+  # trusted workdir. The owner signs in once and clones `know`; until then the
+  # conditions skip the unit instead of restart-looping it. Start it by hand
+  # after the first sign-in.
+  systemd.services.claude-remote-control = {
+    description = "Claude Code Remote Control server (${vm.name})";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig = {
+      ConditionPathIsDirectory = "${workdir}/.git";
+      ConditionPathExists = "${claudeConfigDir}/.credentials.json";
+    };
+    # Claude's Bash tool inherits this PATH.
+    environment.PATH = lib.mkForce "/etc/profiles/per-user/agent/bin:/run/current-system/sw/bin";
+    serviceConfig = {
+      User = "agent";
+      Group = "users";
+      WorkingDirectory = workdir;
+      # Without a terminal, an untrusted workdir makes the server exit with
+      # "Workspace not trusted".
+      ExecStartPre = pkgs.writeShellScript "claude-trust-workdir" ''
+        state=${claudeConfigDir}/.claude.json
+        tmp=$(mktemp)
+        ${lib.getExe pkgs.jq} --arg p ${workdir} \
+          '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' \
+          "$state" >"$tmp" 2>/dev/null \
+          || ${lib.getExe pkgs.jq} -n --arg p ${workdir} '{projects: {($p): {hasTrustDialogAccepted: true}}}' >"$tmp"
+        install -m 0600 "$tmp" "$state"
+        rm -f "$tmp"
+      '';
+      ExecStart = "/etc/profiles/per-user/agent/bin/claude remote-control --spawn same-dir --name ${vm.name}";
+      # The server exits after about 10 minutes without network.
+      Restart = "always";
+      RestartSec = 30;
+    };
+  };
+
+  system.stateVersion = "26.11";
+}
