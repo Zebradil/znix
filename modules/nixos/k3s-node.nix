@@ -123,8 +123,7 @@ _: {
           config.sops.secrets.oci-registry-password.sopsFile
         ];
 
-        # kured's reboot sentinel; it runs in the host mount namespace, so it
-        # calls this by its /run/current-system path.
+        # Hands-on check whether the next-boot generation needs a reboot.
         environment.systemPackages = [
           (pkgs.writeShellApplication {
             name = "k3s-reboot-required";

@@ -1,6 +1,7 @@
 # k3s rolling reboots and restart safety
 
-Status: accepted
+Status: accepted. Its kured and `k3s-roll` drivers are superseded by
+[ADR 0009](0009-scry-apply-rollouts.md).
 
 A colmena deploy on 2026-11-14 restarted `k3s.service` on the server (junior) and
 on the agents at the same time (#249). The trigger was a re-encrypted
