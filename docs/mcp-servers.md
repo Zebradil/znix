@@ -53,18 +53,18 @@ host are loopback IP literals with the same hostname, path, and query.
 
 ## Personal knowledge base
 
-`personal-knowledge-base` points at [kb-mcp](https://github.com/zebradil/know-mcp) on
-`https://kb-mcp.zebradil.dev/mcp`. The name is deliberate: a company knowledge base may get its own server later, and
+`personal-knowledge-base` points at [sklad](https://github.com/zebradil/sklad) on
+`https://sklad.zebradil.dev/mcp`. The name is deliberate: a company knowledge base may get its own server later, and
 `ai/AGENTS.md` tells agents the two never exchange content.
 
 Auth is OAuth against Authelia (`https://auth.zebradil.dev`), which does **not** offer dynamic client registration —
 its discovery document has no `registration_endpoint`. Every client therefore needs a pre-registered client id
 (`oauth.clientId`, `auth.CLIENT_ID` for Cursor) and a redirect URI Authelia knows, listed under "sign in" below. They
-all go on the existing public `kb-mcp` client (PKCE, no secret), which also serves claude.ai. That client lives in the
+all go on the existing public `sklad` client (PKCE, no secret), which also serves claude.ai. That client lives in the
 homelab repo, not here.
 
 The client sets `requested_audience_mode: explicit`, so Authelia stamps `aud` only for a client that sends RFC 8707
-`resource=https://kb-mcp.zebradil.dev/mcp`. If sign-in succeeds but every tool call comes back 401, that is the thing
+`resource=https://sklad.zebradil.dev/mcp`. If sign-in succeeds but every tool call comes back 401, that is the thing
 to check first — decode the access token, and switch the mode to `implicit` if the client omits the parameter.
 
 Then sign in once per profile — credentials are per config directory, so each profile needs its own run:
@@ -77,7 +77,7 @@ opencode mcp auth personal-knowledge-base           # opencode
 codex mcp login personal-knowledge-base             # Codex
 ```
 
-Cursor signs in from its MCP settings page. All told, the `kb-mcp` client carries these redirect URIs (registered in
+Cursor signs in from its MCP settings page. All told, the `sklad` client carries these redirect URIs (registered in
 the homelab repo's `prototypes/authelia/helm/authelia.yaml`):
 
 ```

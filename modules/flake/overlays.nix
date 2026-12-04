@@ -18,6 +18,10 @@
       url = "github:Zebradil/scry";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    sklad = {
+      url = "github:Zebradil/sklad";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     sofka = {
       url = "github:nklmilojevic/sofka";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -39,6 +43,7 @@
       inherit (inputs.gke-kubeconfiger.packages.${final.stdenv.hostPlatform.system}) gke-kubeconfiger;
       inherit (inputs.pr-autopilot.packages.${final.stdenv.hostPlatform.system}) pr-autopilot;
       scry = inputs.scry.packages.${final.stdenv.hostPlatform.system}.default;
+      sklad = inputs.sklad.packages.${final.stdenv.hostPlatform.system}.default;
     })
     config.flake.overlays.workarounds
   ];

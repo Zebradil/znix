@@ -70,6 +70,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     sito.url = "github:Zebradil/sito";
+    sklad = {
+      url = "github:Zebradil/sklad";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     sofka = {
       url = "github:nklmilojevic/sofka";
       inputs.nixpkgs.follows = "nixpkgs";

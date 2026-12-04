@@ -171,6 +171,21 @@
         "type": "github"
       }
     },
+    "crane_7": {
+      "locked": {
+        "lastModified": 1794962885,
+        "narHash": "sha256-zrweT2tXbcWiJMACOhOr2eYFJKVa6g59ouRaZ3BS5Do=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "95e62def851e9d650f0eab63cb4f59a3306e20bd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
     "determinate": {
       "inputs": {
         "determinate-nixd-aarch64-darwin": "determinate-nixd-aarch64-darwin",
@@ -1035,6 +1050,7 @@
         "rust-overlay": "rust-overlay",
         "scry": "scry",
         "sito": "sito",
+        "sklad": "sklad",
         "sofka": "sofka",
         "sops-nix": "sops-nix",
         "tree-sitter-queries": "tree-sitter-queries",
@@ -1054,6 +1070,27 @@
         "owner": "oxalica",
         "repo": "rust-overlay",
         "rev": "65e6dc6424233dc80372f78d01e284978058c139",
+        "type": "github"
+      },
+      "original": {
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "rust-overlay_2": {
+      "inputs": {
+        "nixpkgs": [
+          "sklad",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795429968,
+        "narHash": "sha256-MJVmTxxAm87tT7yxH5BU8EnKGza32SQ2pqYsHWpJ1H4=",
+        "owner": "oxalica",
+        "repo": "rust-overlay",
+        "rev": "ea2084066e0f3fed86a76a2654658ed2eb998046",
         "type": "github"
       },
       "original": {
@@ -1102,9 +1139,31 @@
         "type": "github"
       }
     },
-    "sofka": {
+    "sklad": {
       "inputs": {
         "crane": "crane_6",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": "rust-overlay_2"
+      },
+      "locked": {
+        "lastModified": 1796401967,
+        "narHash": "sha256-CSF6wEab0FkO8hBXLANUVPs1n0qtUhYnhRrSJ1trA/M=",
+        "owner": "Zebradil",
+        "repo": "sklad",
+        "rev": "1fe08aa9aeac998555b941a746f1f63b52d060e1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Zebradil",
+        "repo": "sklad",
+        "type": "github"
+      }
+    },
+    "sofka": {
+      "inputs": {
+        "crane": "crane_7",
         "home-manager": "home-manager_3",
         "nixpkgs": [
           "nixpkgs"
