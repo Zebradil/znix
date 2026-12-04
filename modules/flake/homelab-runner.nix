@@ -9,6 +9,11 @@ in
   # nixpkgs) and no build toolchains. No sudo: the runner user cannot escalate.
   perSystem =
     { pkgs, ... }:
+    let
+      # perSystem pkgs is plain nixpkgs; the image ships nix-fast-build and
+      # nix-eval-jobs, which the workaround overlay patches.
+      pkgs' = pkgs.extend config.flake.overlays.workarounds;
+    in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         homelab-runner-image =
@@ -16,9 +21,9 @@ in
             uid = "1001";
             home = "/home/runner";
 
-            tools = pkgs.buildEnv {
+            tools = pkgs'.buildEnv {
               name = "homelab-runner-tools";
-              paths = with pkgs; [
+              paths = with pkgs'; [
                 bashInteractive
                 coreutils
                 diffutils
@@ -50,7 +55,7 @@ in
               ];
             };
 
-            nixConf = pkgs.writeTextDir "etc/nix/nix.conf" ''
+            nixConf = pkgs'.writeTextDir "etc/nix/nix.conf" ''
               experimental-features = nix-command flakes
               # Single-user store owned by the runner user.
               build-users-group =
@@ -61,20 +66,20 @@ in
               connect-timeout = ${toString nixSettings.connect-timeout}
             '';
 
-            nss = pkgs.dockerTools.fakeNss.override {
+            nss = pkgs'.dockerTools.fakeNss.override {
               extraPasswdLines = [ "runner:x:${uid}:${uid}:runner:${home}:/bin/bash" ];
               extraGroupLines = [ "runner:x:${uid}:" ];
             };
           in
-          pkgs.dockerTools.buildLayeredImageWithNixDb {
+          pkgs'.dockerTools.buildLayeredImageWithNixDb {
             name = "homelab-runner";
             contents = [
               tools
               nixConf
               nss
-              pkgs.dockerTools.binSh
-              pkgs.dockerTools.usrBinEnv
-              pkgs.dockerTools.caCertificates
+              pkgs'.dockerTools.binSh
+              pkgs'.dockerTools.usrBinEnv
+              pkgs'.dockerTools.caCertificates
             ];
             fakeRootCommands = ''
               mkdir -p .${home} tmp nix/store
