@@ -9,16 +9,16 @@ name: Homelab runner image
 
 on:
   pull_request:
-    paths:
+    paths: &paths
       - flake.lock
       - modules/flake/homelab-runner.nix
+      # The image takes the workarounds overlay (see homelab-runner.nix).
+      - modules/flake/workarounds/**
+      - modules/flake/_workarounds/**
       - .github/workflows/homelab-runner-image.yaml
   push:
     branches: [main]
-    paths:
-      - flake.lock
-      - modules/flake/homelab-runner.nix
-      - .github/workflows/homelab-runner-image.yaml
+    paths: *paths
   # A manual "Build and Publish" run with a flake update commits flake.lock with
   # [skip ci], which the push trigger never sees.
   workflow_run:
