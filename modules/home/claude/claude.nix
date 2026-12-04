@@ -281,7 +281,7 @@ in
   flake.lib.claude = {
     inherit renovatePermissions;
 
-    # Personal knowledge base (zebradil/know-mcp). Named for the agents: a
+    # Personal knowledge base (zebradil/sklad). Named for the agents: a
     # company KB server would sit next to it, and the two must never be
     # confused. Authelia has no dynamic client registration, so the OAuth
     # client id is static (the same public client claude.ai and opencode use)
@@ -289,9 +289,9 @@ in
     # redirect URI registered on that client.
     personalKnowledgeBase = {
       type = "http";
-      url = "https://kb-mcp.zebradil.dev/mcp";
+      url = "https://sklad.zebradil.dev/mcp";
       oauth = {
-        clientId = "kb-mcp";
+        clientId = "sklad";
         callbackPort = 41234;
       };
     };

@@ -85,6 +85,7 @@ _: {
         rsync
         scry
         sd
+        sklad
         skopeo
         sops
         stern
