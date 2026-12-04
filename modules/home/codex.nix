@@ -71,6 +71,10 @@
       # Enter inserts a newline; cmd+enter (Darwin) or ctrl+enter sends.
       # Matches the Claude Code and opencode binds.
       nixSettings = {
+        sandbox_mode = "workspace-write";
+        approval_policy = "on-request";
+        approvals_reviewer = "auto_review";
+
         tui.keymap = {
           global.submit = if isDarwin then "super-enter" else "ctrl-enter";
           editor.insert_newline = "enter";
