@@ -439,11 +439,11 @@
         "nixpkgs": "nixpkgs_3"
       },
       "locked": {
-        "lastModified": 1796058736,
-        "narHash": "sha256-D+bSufuEf4TmNCAm0kd1nCvL7Ik5Y10gzPAxreEM7xo=",
+        "lastModified": 1796388087,
+        "narHash": "sha256-j7oR0T8TdfHyFBpaqr/G/Ot8BKUUwl6pXDHSMYo771c=",
         "owner": "Zebradil",
         "repo": "ftms-bridge",
-        "rev": "e9ae0b6ae1709812236cddb02a5013b59253f51e",
+        "rev": "144bf095a13dc612190f77a1bdda65877723a39b",
         "type": "github"
       },
       "original": {
