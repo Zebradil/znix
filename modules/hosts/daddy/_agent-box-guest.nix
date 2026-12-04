@@ -81,6 +81,12 @@ in
     writableStoreOverlay = "/nix/.rw-store";
   };
 
+  # NixOS activation creates home directories and /var/lib/nixos (the uid
+  # map) before systemd mounts filesystems; mounted late, the volumes would
+  # hide both behind empty filesystems.
+  fileSystems."/home".neededForBoot = true;
+  fileSystems."/var/lib".neededForBoot = true;
+
   networking = {
     hostName = vm.name;
     useNetworkd = true;

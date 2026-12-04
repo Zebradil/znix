@@ -211,7 +211,13 @@
 
       sops.secrets.agent-box-github-app-key.sopsFile = ../../../secrets/hosts/daddy.yaml;
 
-      systemd.tmpfiles.rules = lib.mapAttrsToList (name: _: "d ${shareDir name} 0755 root root -") vms;
+      # Tokens are 0444 so agent in the VM can read them; the 0700 parent keeps
+      # them from daddy's other users. virtiofsd runs as root and exports only
+      # the per-VM directory.
+      systemd.tmpfiles.rules = [
+        "d /run/agent-box 0700 root root -"
+      ]
+      ++ lib.mapAttrsToList (name: _: "d ${shareDir name} 0755 root root -") vms;
 
       systemd.timers.agent-box-github-token = {
         wantedBy = [ "timers.target" ];
