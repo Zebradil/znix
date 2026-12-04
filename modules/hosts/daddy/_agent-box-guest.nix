@@ -172,6 +172,8 @@ in
       exec ${lib.getExe gh} "$@"
     '')
     jq
+    # SSH forwards the client's TERM.
+    kitty.terminfo
     ripgrep
     tmux
   ];
@@ -231,9 +233,11 @@ in
       User = "agent";
       Group = "users";
       WorkingDirectory = workdir;
-      # Without a terminal, an untrusted workdir makes the server exit with
-      # "Workspace not trusted". .claude.json also holds the login, so an
-      # unreadable file fails the start instead of being replaced.
+      # Without a terminal, the server exits on its two first-run prompts:
+      # "Workspace not trusted" and "Enable Remote Control?" (answered y once,
+      # it stores remoteDialogSeen). Deploying this unit is that answer.
+      # .claude.json also holds the login, so an unreadable file fails the
+      # start instead of being replaced.
       ExecStartPre = pkgs.writeShellScript "claude-trust-workdir" ''
         set -euo pipefail
         state=${claudeConfigDir}/.claude.json
@@ -241,10 +245,10 @@ in
         trap 'rm -f "$tmp"' EXIT
         if [ -s "$state" ]; then
           ${lib.getExe pkgs.jq} --arg p ${workdir} \
-            '.projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' \
+            '.remoteDialogSeen = true | .projects[$p] = ((.projects[$p] // {}) + {hasTrustDialogAccepted: true})' \
             "$state" >"$tmp"
         else
-          ${lib.getExe pkgs.jq} -n --arg p ${workdir} '{projects: {($p): {hasTrustDialogAccepted: true}}}' >"$tmp"
+          ${lib.getExe pkgs.jq} -n --arg p ${workdir} '{remoteDialogSeen: true, projects: {($p): {hasTrustDialogAccepted: true}}}' >"$tmp"
         fi
         chmod 0600 "$tmp"
         mv -f "$tmp" "$state"
