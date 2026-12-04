@@ -26,7 +26,7 @@ directories:
   - path: vendor/ponytail
     contents:
       # ponytail "lazy senior dev" mode from DietrichGebert/ponytail, wired by
-      # modules/home/{claude,opencode}/ponytail.nix. The opencode plugin resolves its
+      # modules/home/{claude,opencode}/ponytail.nix and modules/home/codex.nix. The opencode plugin resolves its
       # siblings via realpath-relative requires (../../hooks, ../../skills,
       # ../command), so the whole subtree below must stay intact and co-located.
       - path: .

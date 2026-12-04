@@ -12,13 +12,13 @@ This is a unified Nix configuration using the **dendritic pattern** with flake-p
 ### Shared AI agent assets (`ai/`)
 
 The tool-agnostic agent asset tree lives at the repo root in `ai/` (`AGENTS.md`, `skills/`, `agents/`, `commands/`,
-`statusline-command.sh`) — it is **not** owned by any single tool's module. Claude, OpenCode, and Cursor consume it via
+`statusline-command.sh`) — it is **not** owned by any single tool's module. Claude, OpenCode, Codex, and Cursor consume it via
 the `znix.claude.assetsRoot` option, which defaults to `inputs.self + "/ai"`. `AGENTS.md` is the global instructions
-file: Claude symlinks it to each profile's `CLAUDE.md`; OpenCode reads it as `AGENTS.md`; Cursor renders it as an
+file: Claude symlinks it to each profile's `CLAUDE.md`; OpenCode and Codex read it as `AGENTS.md`; Cursor renders it as an
 always-on local-plugin rule. Vendored skills wire in separately via `znix.claude.extraSkillRoots` (see
 `docs/vendored-skills.md`); a profile adds its own via `profiles.<name>.extraSkillRoots`. Private company skill repos
 must never be referenced from this public repo — company flakes vendor them and extend these options.
-MCP servers reach every Claude profile, opencode, and Cursor through `znix.mcpServers` (see
+MCP servers reach every Claude profile, opencode, Codex, and Cursor through `znix.mcpServers` (see
 `docs/mcp-servers.md`).
 
 ## Key Patterns

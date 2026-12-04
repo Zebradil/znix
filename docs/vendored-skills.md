@@ -28,12 +28,12 @@ vendor/
 `vendir.yml` strips the upstream `skills/` prefix (`newRootPath`) so each skill
 bundle lands directly under `engineering/` or `productivity/`. The
 `znix.claude.extraSkillRoots` option (in `modules/home/claude/claude.nix`)
-defaults to those two directories plus `vendor/orca-skills`. Claude, OpenCode, and Cursor symlink bundles
+defaults to those two directories plus `vendor/orca-skills`. Claude, OpenCode, Codex, and Cursor symlink bundles
 into their native skill locations. Claude honours per-profile `excludeAssets.skills`.
 
 `docs-kit` is personal-only: `mkPersonalProfile` adds it through the per-profile
-`profiles.<name>.extraSkillRoots`, so neither company profiles nor OpenCode and
-Cursor see it.
+`profiles.<name>.extraSkillRoots`, so neither company profiles nor OpenCode,
+Codex, and Cursor see it.
 
 No `.nix` change is needed to add or drop a skill from an already-vendored
 source — `vendir sync` rewrites the tree and the modules pick it up. Cursor
@@ -52,7 +52,9 @@ register `SessionStart`, `UserPromptSubmit` and `SubagentStart` (see
 statusline badges are stacked by `modules/home/claude/statusline.nix` rather than
 by either addon. The opencode plugin (`.opencode/plugins/ponytail.mjs`) resolves
 its siblings via realpath-relative requires, so the whole `vendor/ponytail`
-subtree is vendored intact and only the `.mjs` is symlinked.
+subtree is vendored intact and only the `.mjs` is symlinked. `modules/home/codex.nix`
+links the skill bundles into `~/.codex/skills` and registers the same three hooks in
+`~/.codex/hooks.json`, exporting `PLUGIN_DATA` so the scripts emit Codex's hook schema.
 
 Caveman ([JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman)) is
 not vendir-managed. Its terse response style is a section of `ai/AGENTS.md`, and
@@ -105,5 +107,6 @@ hmf=$(nix build '.#darwinConfigurations.<host>.config.home-manager.users.<user>.
   --no-link --print-out-paths)
 ls "$hmf/.config/personal-claude/skills"     # Claude
 ls "$hmf/.config/opencode/skills"            # opencode
+ls "$hmf/.codex/skills"                      # Codex
 ls "$hmf/.cursor/skills"                     # Cursor
 ```

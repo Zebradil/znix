@@ -1,8 +1,8 @@
 # MCP servers for agent tools
 
 `znix.mcpServers` registers MCP servers in **every** enabled Claude Code profile — personal and the company
-ones alike — and in opencode and Cursor. Entries are written in Claude Code's shape (`type` / `url` / `oauth` /
-`headers`); the opencode and Cursor modules translate them into their own schemas.
+ones alike — and in opencode, Codex, and Cursor. Entries are written in Claude Code's shape (`type` / `url` / `oauth` /
+`headers`); the opencode, Codex, and Cursor modules translate them into their own schemas.
 
 Claude Code has no `settings.json` surface for MCP (verified on 2.1.234: an `mcpServers` key there is ignored), so
 the entries are merged with `jq` into each profile's own state file, `$CLAUDE_CONFIG_DIR/.claude.json`, during
@@ -19,7 +19,7 @@ Properties of the merge:
   `claude mcp remove -s user <name>`.
 - No secrets go through the Nix store. OAuth credentials are stored by each tool per config directory.
 
-## opencode and Cursor
+## opencode, Codex, and Cursor
 
 opencode gets the servers in `~/.config/opencode/opencode.json` under `mcp`, written wholesale like the rest of that
 file (`type = "remote"`, plus `url`, `oauth`, `headers`). Its OAuth callback is
@@ -27,6 +27,12 @@ file (`type = "remote"`, plus `url`, `oauth`, `headers`). Its OAuth callback is
 registered. The port is not part of that registration and `callbackPort` is stripped from the entry: opencode
 redirects to a loopback IP literal, and Authelia implements RFC 8252 §7.3 port flexibility there, so any port opencode
 picks matches. Sign in with `opencode mcp auth <name>`.
+
+Codex gets them in `~/.codex/config.toml` under `mcp_servers` (`url`, `http_headers`, `oauth.client_id`). That file
+is Codex-owned too (project trust, `/model`), so the Nix keys are deep-merged into it at activation, with the same
+caveats as Cursor's `mcp.json`. Left alone, Codex mints a random callback path per server; the entry pins
+`oauth.callback_url` to `http://127.0.0.1/mcp/oauth/callback`, so Codex reuses opencode's registered redirect URI on a
+random port. Sign in with `codex mcp login <name>`.
 
 Cursor gets them in `~/.cursor/mcp.json` under `mcpServers`, merged with `jq` at activation because Cursor's UI
 writes to that file too (same caveats as `.claude.json`: hand-added servers survive, removed ones need deleting by
@@ -68,6 +74,7 @@ claude mcp login personal-knowledge-base            # personal
 trv-claude mcp login personal-knowledge-base        # company
 trv-claude-key mcp login personal-knowledge-base    # company, API key
 opencode mcp auth personal-knowledge-base           # opencode
+codex mcp login personal-knowledge-base             # Codex
 ```
 
 Cursor signs in from its MCP settings page. All told, the `kb-mcp` client carries these redirect URIs (registered in
@@ -75,7 +82,7 @@ the homelab repo's `prototypes/authelia/helm/authelia.yaml`):
 
 ```
 http://localhost:41234/callback                     # Claude Code
-http://127.0.0.1/mcp/oauth/callback                 # opencode, any port
+http://127.0.0.1/mcp/oauth/callback                 # opencode and Codex, any port
 http://localhost:8787/callback                      # Cursor desktop/CLI
 https://www.cursor.com/agents/mcp/oauth/callback    # Cursor web
 ```

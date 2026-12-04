@@ -259,7 +259,7 @@ let
         default = { };
         description = ''
           MCP servers registered in every enabled Claude Code profile, opencode,
-          and Cursor. Entries use Claude Code's shape (type/url/oauth/headers)
+          Codex, and Cursor. Entries use Claude Code's shape (type/url/oauth/headers)
           and are translated into each harness's own schema.
 
           Claude Code has no settings.json surface for MCP, so these are
