@@ -253,7 +253,13 @@ in
         chmod 0600 "$tmp"
         mv -f "$tmp" "$state"
       '';
-      ExecStart = "/etc/profiles/per-user/agent/bin/claude remote-control --spawn same-dir --name ${vm.name}";
+      # The guest journal lives in RAM, and the server's status block would
+      # fill it at about a line a second.
+      ExecStart = pkgs.writeShellScript "claude-remote-control" ''
+        set -o pipefail
+        /etc/profiles/per-user/agent/bin/claude remote-control --spawn same-dir --name ${vm.name} 2>&1 \
+          | ${lib.getExe pkgs.gawk} -f ${./_agent-box-rc-log.awk}
+      '';
       # The server exits after about 10 minutes without network.
       Restart = "always";
       RestartSec = 30;
