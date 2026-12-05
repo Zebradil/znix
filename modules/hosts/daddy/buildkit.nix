@@ -2,6 +2,8 @@
 let
   inherit (config.flake.lib) sshHosts;
   port = 1234;
+  metricsPort = 9102;
+  debugSocket = "/run/buildkit/debug.sock";
   nodes = [
     "junior"
     "d1"
@@ -29,6 +31,7 @@ in
         root = "/var/lib/buildkit";
         grpc = {
           address = [ "tcp://0.0.0.0:${toString port}" ];
+          debugAddress = "unix://${debugSocket}";
           tls = {
             cert = "${./buildkit/server.crt}";
             key = "/run/credentials/buildkit.service/server-key";
@@ -164,11 +167,30 @@ in
         };
       };
 
-      # The port is open to the k3s nodes only (pod traffic leaves masqueraded
-      # to its node IP); the certificate check is the real gate.
+      # The BuildKit debug listener also exposes profiling and mutating endpoints.
+      # Keep it on a Unix socket and proxy only the two scrape paths.
+      systemd.services.caddy.serviceConfig.SupplementaryGroups = [ "buildkit" ];
+      services.caddy.virtualHosts."http://:${toString metricsPort}" = {
+        listenAddresses = [ sshHosts.daddy.lan ];
+        extraConfig = ''
+          handle /buildkit/metrics {
+            rewrite * /metrics
+            reverse_proxy unix/${debugSocket}
+          }
+          handle /cadvisor/metrics {
+            rewrite * /metrics
+            reverse_proxy ${config.services.cadvisor.listenAddress}:${toString config.services.cadvisor.port}
+          }
+          handle {
+            respond 404
+          }
+        '';
+      };
+
+      # Pod traffic leaves masqueraded to its k3s node IP.
       networking.firewall.extraCommands = ''
         for ip in ${toString clients}; do
-          iptables -A nixos-fw -p tcp -s "$ip" --dport ${toString port} -j nixos-fw-accept
+          iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports ${toString port},${toString metricsPort} -j nixos-fw-accept
         done
       '';
     };

@@ -66,6 +66,17 @@ _: {
       };
     in
     {
+      services.cadvisor = {
+        enable = true;
+        port = 18080;
+        extraOptions = [
+          "--docker_only=true"
+          "--raw_cgroup_prefix_whitelist=/system.slice/buildkit.service,/system.slice/nix-daemon.service,/system.slice/kasha.service,/system.slice/jellyfin.service"
+          "--disable_root_cgroup_stats=true"
+          "--enable_metrics=cpu,memory,diskIO"
+        ];
+      };
+
       services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${dir}" ];
 
       systemd.tmpfiles.rules = [ "d ${dir} 0755 root root -" ];
