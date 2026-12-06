@@ -57,8 +57,9 @@ Back up everything worth keeping first: the install wipes the disk. Pick a time 
 ## Updates
 
 lenovo updates itself (`modules/nixos/pull-upgrade.nix`). CI builds `checks.x86_64-linux.lenovo-build` on main and
-kasha publishes its manifest; an hourly timer reads kasha's latest alias at
-`https://znix.zebradil.dev/latest/znix/main/checks.x86_64-linux.lenovo-build.json` and substitutes the one
+kasha publishes its manifest; an hourly timer reads kasha's latest alias for that attr
+(`/latest/znix/main/checks.x86_64-linux.lenovo-build.json`) from the LAN box `kasha.lan.zebradil.dev` first, then from
+`znix.zebradil.dev` when away from home, and substitutes the one
 `nixos-system-lenovo-*` path it lists. It never evaluates the flake or builds: a cache miss fails the run, and the next
 run retries.
 

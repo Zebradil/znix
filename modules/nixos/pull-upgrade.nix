@@ -19,7 +19,12 @@ _: {
     let
       host = config.networking.hostName;
       attr = "checks.x86_64-linux.${host}-build";
-      url = "https://znix.zebradil.dev/latest/znix/main/${attr}.json";
+      # The LAN box answers first: it has new generations before they reach
+      # R2. Away from home its name does not resolve, so R2 answers.
+      urls = map (base: "${base}/latest/znix/main/${attr}.json") [
+        "https://kasha.lan.zebradil.dev"
+        "https://znix.zebradil.dev"
+      ];
       textfileDir = "/run/node-exporter-textfile";
 
       pull-upgrade = pkgs.writeShellApplication {
@@ -74,7 +79,14 @@ _: {
             exit 0
           fi
 
-          if ! manifest=$(curl -fsS --max-time 60 ${lib.escapeShellArg url}); then
+          manifest=""
+          for url in ${lib.escapeShellArgs urls}; do
+            if manifest=$(curl -fsS --connect-timeout 5 --max-time 60 "$url"); then
+              echo "latest manifest from $url"
+              break
+            fi
+          done
+          if [[ -z $manifest ]]; then
             echo "latest manifest unreachable, retrying next run"
             exit 0
           fi
