@@ -23,6 +23,23 @@
       # Not only a build check: lenovo's pull-upgrade timer substitutes this
       # toplevel, found through kasha's latest alias for this attr.
       lenovo-build = inputs.self.nixosConfigurations.lenovo.config.system.build.toplevel;
+
+      pull-upgrade-script =
+        let
+          inherit (inputs.self.nixosConfigurations.lenovo) config pkgs;
+        in
+        pkgs.runCommand "pull-upgrade-script-test"
+          {
+            nativeBuildInputs = with pkgs; [
+              gnugrep
+              gnused
+              jq
+            ];
+          }
+          ''
+            bash ${../nixos/pull-upgrade-test.sh} ${config.systemd.services.pull-upgrade.serviceConfig.ExecStart}
+            touch $out
+          '';
     }
     // builtins.listToAttrs (
       builtins.genList (

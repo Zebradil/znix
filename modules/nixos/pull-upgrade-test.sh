@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Runs the generated pull-upgrade script against stubbed loginctl, nix-store,
+# nix-env, curl, busctl and switch-to-configuration. Usage: <this> <script>
+# Conditions are single-quoted on purpose: check() evals them after each run.
+# shellcheck disable=SC2016,SC2034
+set -uo pipefail
+src=$1
+H=abcdefghijklmnopqrstuvwxyz012345
+NEW=/nix/store/${H/a/b}-nixos-system-lenovo-27.05.20261201.bbb
+fails=0
+
+setup() {
+  R=$(mktemp -d)
+  mkdir -p "$R/bin" "$R/state" "$R/textfile" "$R/store"
+  ln -s "$R/store/old" "$R/current"
+  ln -s "$R/store/old" "$R/profile"
+  mkdir -p "$R/store/old"
+  # Paths the script hardcodes, moved under $R; the toplevel's own switch
+  # becomes a stub on PATH.
+  sed -e "s#/run/current-system#$R/current#g" \
+      -e "s#/nix/var/nix/profiles/system#$R/profile#g" \
+      -e "s#/run/node-exporter-textfile#$R/textfile#g" \
+      -e 's#"$target/bin/switch-to-configuration"#switch-to-configuration#' \
+      -e "/^export PATH=/d" "$src" >"$R/run.sh"
+  # readlink -f on the fake paths returns $R/store/old; map the store names.
+  cat >"$R/bin/nix-store" <<EOF
+#!/usr/bin/env bash
+echo "nix-store \$*" >>"$R/log"
+[[ -f "$R/unlock-during-realise" ]] && touch "$R/session-active"
+exit 0
+EOF
+  cat >"$R/bin/nix-env" <<EOF
+#!/usr/bin/env bash
+echo "nix-env \$*" >>"$R/log"
+EOF
+  cat >"$R/bin/switch-to-configuration" <<EOF
+#!/usr/bin/env bash
+echo "switch \$1" >>"$R/log"
+[[ \$1 == boot && -f "$R/boot-fails" ]] && exit 1
+exit 0
+EOF
+  cat >"$R/bin/busctl" <<'EOF'
+#!/usr/bin/env bash
+echo "u 4"
+EOF
+  cat >"$R/bin/curl" <<EOF
+#!/usr/bin/env bash
+cat "$R/manifest"
+EOF
+  cat >"$R/bin/loginctl" <<EOF
+#!/usr/bin/env bash
+[[ -f "$R/loginctl-fails" ]] && exit 1
+case \$1 in
+  list-sessions) echo "     2 1000 alis seat0 tty2" ;;
+  show-session)
+    if [[ -f "$R/session-active" ]]; then
+      printf 'Class=user\nType=wayland\nActive=yes\nLockedHint=no\nIdleHint=no\n'
+    else
+      printf 'Class=user\nType=wayland\nActive=yes\nLockedHint=yes\nIdleHint=yes\n'
+    fi ;;
+esac
+EOF
+  # The Nix build sandbox has no /usr/bin/env.
+  sed -i "1s|.*|#!$BASH|" "$R/bin/"*
+  chmod +x "$R/bin/"*
+}
+
+manifest() { # closure entries...
+  jq -nc --args '{version:3,flake:"znix",gen:"g",branch:"main",attr:"checks.x86_64-linux.lenovo-build",timestamp:"2026-12-06T00:00:00Z",closure:$ARGS.positional}' "$@" >"$R/manifest"
+}
+
+run() {
+  STATE_DIRECTORY=$R/state PATH="$R/bin:$PATH" bash "$R/run.sh" >>"$R/out" 2>&1
+  echo $?
+}
+
+check() { # name condition
+  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; sed 's/^/     /' "$R/log" "$R/out" 2>/dev/null; fi
+}
+
+# 1: a manifest with only the .drv recipe must not activate anything.
+setup; manifest "$NEW.drv" "/nix/store/${H}-hello"
+rc=$(run)
+check "drv-only manifest rejected" '[[ $rc != 0 ]] && ! grep -q switch "$R/log" 2>/dev/null'
+
+# 1b: recipe and realized toplevel together: the realized one is chosen.
+setup; manifest "$NEW.drv" "$NEW"
+rc=$(run)
+check "realized toplevel picked over drv" "[[ \$rc == 0 ]] && grep -qx 'nix-store --realise $NEW --option max-jobs 0 --option builders ' \"\$R/log\""
+
+# 2: unlocked during the download -> boot, not switch.
+setup; manifest "$NEW"; touch "$R/unlock-during-realise"
+rc=$(run)
+check "session unlocked during download stages for boot" '[[ $rc == 0 ]] && grep -qx "switch boot" "$R/log" && ! grep -qx "switch switch" "$R/log"'
+
+# 2b: loginctl failing -> boot.
+setup; manifest "$NEW"; touch "$R/loginctl-fails"
+rc=$(run)
+check "loginctl failure stages for boot" '[[ $rc == 0 ]] && grep -qx "switch boot" "$R/log"'
+
+# 2c: locked session -> switch.
+setup; manifest "$NEW"
+rc=$(run)
+check "locked session switches live" '[[ $rc == 0 ]] && grep -qx "switch switch" "$R/log"'
+
+# 3: failed boot staging is retried while the session stays active.
+setup; manifest "$NEW"; touch "$R/session-active" "$R/boot-fails"
+rc=$(run)
+check "failed staging exits non-zero" '[[ $rc != 0 ]] && [[ ! -f $R/state/staged ]]'
+rm "$R/boot-fails"; : >"$R/log"
+rc=$(run)
+check "failed staging retried next run" '[[ $rc == 0 ]] && grep -qx "switch boot" "$R/log" && [[ $(<"$R/state/staged") == "$NEW" ]]'
+: >"$R/log"
+rc=$(run)
+check "successful staging not repeated" '[[ $rc == 0 ]] && ! grep -q "^switch" "$R/log"'
+
+# 4: an older timestamp than the applied one is skipped.
+setup; manifest "$NEW"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
+rc=$(run)
+check "older generation skipped" '[[ $rc == 0 ]] && ! grep -q "^switch" "$R/log" 2>/dev/null'
+
+exit $fails

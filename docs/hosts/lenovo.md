@@ -64,9 +64,15 @@ kasha publishes its manifest; an hourly timer reads kasha's latest alias for tha
 run retries.
 
 - Skipped on battery and on a metered connection; missed runs catch up (`Persistent=true`).
-- Applied live only while no graphical session is active and unlocked; otherwise staged for the next boot, and a later
-  run while the laptop is locked or idle switches to it. It never reboots.
-- Never steps back to a generation older than the one it applied last.
+- Applied live only while no graphical session is active and unlocked, checked after the download and right before
+  activation; otherwise, or when logind does not answer, staged for the next boot, and a later run while the laptop is
+  locked or idle switches to it. A failed staging is retried. It never reboots.
+- Never steps back to a generation older than the one it applied last; manifests carry the commit time, so a re-run of
+  an old commit's CI does not look newer.
+- Needs the realized toplevel in the cache, not only its `.drv`: CI realizes `lenovo-build` through nix-ci's
+  `realize-filter`. The updater refuses a manifest without it.
+- Enabled per host with `znix.pullUpgrade.enable`; `checks.x86_64-linux.pull-upgrade-script` runs the updater against
+  stubs.
 - Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics
   (last run, last success, pending boot, up to date), pushed by vmagent.
 

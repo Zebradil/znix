@@ -38,6 +38,7 @@
       znix = {
         boot.enable = true;
         laptop.enable = true;
+        pullUpgrade.enable = true;
         wireless.enable = true;
       };
 
