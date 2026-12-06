@@ -19,6 +19,10 @@
       junior-build = inputs.self.nixosConfigurations.junior.config.system.build.toplevel;
 
       daddy-build = inputs.self.nixosConfigurations.daddy.config.system.build.toplevel;
+
+      # Not only a build check: lenovo's pull-upgrade timer substitutes this
+      # toplevel, found through kasha's latest alias for this attr.
+      lenovo-build = inputs.self.nixosConfigurations.lenovo.config.system.build.toplevel;
     }
     // builtins.listToAttrs (
       builtins.genList (

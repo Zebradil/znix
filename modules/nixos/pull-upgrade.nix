@@ -1,0 +1,168 @@
+_: {
+  # Unattended pull upgrades for a host that is often offline or in use (a
+  # family laptop), instead of colmena pushing to it. CI builds the host's
+  # `checks.x86_64-linux.<host>-build` toplevel on main and kasha publishes the
+  # generation manifest; kasha's latest alias names the newest one at a fixed
+  # URL. The host only substitutes that toplevel: it never evaluates the flake
+  # and never builds, so a cache miss is a failed run that the next one retries.
+  #
+  # The new system is switched to only while nobody uses the machine (no
+  # active, unlocked, non-idle graphical session); otherwise it is staged for
+  # the next boot, and a later idle run switches to it. It never reboots.
+  flake.modules.nixos.pull-upgrade =
+    {
+      config,
+      lib,
+      pkgs,
+      ...
+    }:
+    let
+      host = config.networking.hostName;
+      attr = "checks.x86_64-linux.${host}-build";
+      url = "https://znix.zebradil.dev/latest/znix/main/${attr}.json";
+      textfileDir = "/run/node-exporter-textfile";
+
+      pull-upgrade = pkgs.writeShellApplication {
+        name = "pull-upgrade";
+        runtimeInputs = [
+          config.nix.package
+          config.systemd.package
+          pkgs.coreutils
+          pkgs.curl
+          pkgs.gnugrep
+          pkgs.jq
+        ];
+        text = ''
+          state="$STATE_DIRECTORY"
+          now=$(date +%s)
+          current=$(readlink -f /run/current-system)
+          target=""
+
+          # The textfile collector reads whatever is there, so every exit path
+          # leaves a complete file.
+          write_metrics() {
+            local profile pending=0 up_to_date=0 last_success=0
+            profile=$(readlink -f /nix/var/nix/profiles/system)
+            [[ $profile != "$(readlink -f /run/current-system)" ]] && pending=1
+            [[ -n $target && $target == "$(readlink -f /run/current-system)" ]] && up_to_date=1
+            [[ -f $state/last-success ]] && last_success=$(<"$state/last-success")
+            tmp=$(mktemp -p ${textfileDir})
+            cat >"$tmp" <<EOF
+          # HELP znix_pull_upgrade_last_run_timestamp_seconds Start of the last pull-upgrade run.
+          # TYPE znix_pull_upgrade_last_run_timestamp_seconds gauge
+          znix_pull_upgrade_last_run_timestamp_seconds $now
+          # HELP znix_pull_upgrade_last_success_timestamp_seconds Last run that reached the published target.
+          # TYPE znix_pull_upgrade_last_success_timestamp_seconds gauge
+          znix_pull_upgrade_last_success_timestamp_seconds $last_success
+          # HELP znix_pull_upgrade_pending_boot 1 while the system profile differs from the running system.
+          # TYPE znix_pull_upgrade_pending_boot gauge
+          znix_pull_upgrade_pending_boot $pending
+          # HELP znix_pull_upgrade_up_to_date 1 when the running system is the published target.
+          # TYPE znix_pull_upgrade_up_to_date gauge
+          znix_pull_upgrade_up_to_date $up_to_date
+          EOF
+            chmod 0644 "$tmp"
+            mv "$tmp" ${textfileDir}/pull-upgrade.prom
+          }
+          trap write_metrics EXIT
+
+          # NMMetered: 1 yes, 3 guess-yes. A phone hotspot is the case to avoid.
+          metered=$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+            org.freedesktop.NetworkManager Metered 2>/dev/null | cut -d' ' -f2 || true)
+          if [[ $metered == 1 || $metered == 3 ]]; then
+            echo "metered connection, skipping"
+            exit 0
+          fi
+
+          if ! manifest=$(curl -fsS --max-time 60 ${lib.escapeShellArg url}); then
+            echo "latest manifest unreachable, retrying next run"
+            exit 0
+          fi
+
+          # Exactly one toplevel of this host: a signed toplevel of another
+          # host would substitute just as well.
+          target=$(jq -er --arg attr ${lib.escapeShellArg attr} --arg host ${lib.escapeShellArg host} '
+            select(.version == 3 and .flake == "znix" and .branch == "main" and .attr == $attr)
+            | [.closure[] | select(test("^/nix/store/[0-9a-z]{32}-nixos-system-\($host)-[0-9]"))]
+            | if length == 1 then .[0] else error("want one toplevel, got \(length)") end
+          ' <<<"$manifest")
+          stamp=$(jq -r .timestamp <<<"$manifest")
+
+          # RFC 3339 UTC timestamps compare as strings. Never step back to an
+          # older generation, whatever the alias says.
+          if [[ -f $state/applied-timestamp && $stamp < $(<"$state/applied-timestamp") ]]; then
+            echo "published generation $stamp is older than the applied one, skipping"
+            exit 0
+          fi
+
+          if [[ $target == "$current" ]]; then
+            echo "$now" >"$state/last-success"
+            echo "up to date: $target"
+            exit 0
+          fi
+
+          in_use=0
+          while read -r id _; do
+            props=$(loginctl show-session "$id" -p Class -p Type -p Active -p LockedHint -p IdleHint)
+            if grep -qx Class=user <<<"$props" \
+              && grep -qxE 'Type=(x11|wayland)' <<<"$props" \
+              && grep -qx Active=yes <<<"$props" \
+              && grep -qx LockedHint=no <<<"$props" \
+              && grep -qx IdleHint=no <<<"$props"; then
+              in_use=1
+            fi
+          done < <(loginctl list-sessions --no-legend)
+
+          op=switch
+          if ((in_use)); then
+            op=boot
+            if [[ $(readlink -f /nix/var/nix/profiles/system) == "$target" ]]; then
+              echo "already staged for next boot: $target"
+              exit 0
+            fi
+          fi
+
+          echo "realising $target"
+          nix-store --realise "$target" --option max-jobs 0 --option builders "" >/dev/null
+          nix-env -p /nix/var/nix/profiles/system --set "$target"
+          echo "switch-to-configuration $op"
+          "$target/bin/switch-to-configuration" "$op"
+          echo "$stamp" >"$state/applied-timestamp"
+          if [[ $op == switch ]]; then
+            echo "$now" >"$state/last-success"
+          fi
+        '';
+      };
+    in
+    {
+      services.prometheus.exporters.node.extraFlags = [ "--collector.textfile.directory=${textfileDir}" ];
+      systemd.tmpfiles.rules = [ "d ${textfileDir} 0755 root root -" ];
+
+      systemd.services.pull-upgrade = {
+        description = "Pull and apply the newest CI-built system";
+        # The switch it runs would otherwise restart this very unit mid-run.
+        restartIfChanged = false;
+        stopIfChanged = false;
+        wants = [ "network-online.target" ];
+        after = [ "network-online.target" ];
+        unitConfig.ConditionACPower = true;
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = lib.getExe pull-upgrade;
+          StateDirectory = "pull-upgrade";
+          Nice = 19;
+          IOSchedulingClass = "idle";
+        };
+      };
+
+      systemd.timers.pull-upgrade = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = "hourly";
+          # Catch up after days asleep or offline.
+          Persistent = true;
+          RandomizedDelaySec = "15min";
+        };
+      };
+    };
+}

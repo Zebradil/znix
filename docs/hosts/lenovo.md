@@ -54,7 +54,22 @@ Back up everything worth keeping first: the install wipes the disk. Pick a time 
 4. After the first boot, restore her files into `/home/alis` (owned by `alis`), then let her sign in to Chrome,
    Telegram and Zoom.
 
-Later changes: `colmena apply --on lenovo` (targets `lenovo.local`).
+## Updates
+
+lenovo updates itself (`modules/nixos/pull-upgrade.nix`). CI builds `checks.x86_64-linux.lenovo-build` on main and
+kasha publishes its manifest; an hourly timer reads kasha's latest alias at
+`https://znix.zebradil.dev/latest/znix/main/checks.x86_64-linux.lenovo-build.json` and substitutes the one
+`nixos-system-lenovo-*` path it lists. It never evaluates the flake or builds: a cache miss fails the run, and the next
+run retries.
+
+- Skipped on battery and on a metered connection; missed runs catch up (`Persistent=true`).
+- Applied live only while no graphical session is active and unlocked; otherwise staged for the next boot, and a later
+  run while the laptop is locked or idle switches to it. It never reboots.
+- Never steps back to a generation older than the one it applied last.
+- Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics
+  (last run, last success, pending boot, up to date), pushed by vmagent.
+
+Until lenovo leaves the colmena hive, `colmena apply --on lenovo` (targets `lenovo.local`) still works for a manual push.
 
 ## Printer
 

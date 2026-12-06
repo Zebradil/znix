@@ -25,6 +25,7 @@
           nix-settings
           openssh
           pki
+          pull-upgrade
           sops
           suok
           wireless
