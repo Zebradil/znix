@@ -175,6 +175,7 @@ in
     # SSH forwards the client's TERM.
     kitty.terminfo
     ripgrep
+    sklad
     tmux
   ];
 
