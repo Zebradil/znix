@@ -21,6 +21,9 @@ permission prompts block until the owner is back, so never use them. Collect que
 - Knowledge base: edit `main` directly, as its `AGENTS.md` says. No moves out of `inbox/` and no archiving of
   projects: those need the owner.
 - Never touch secrets, live cluster state, hosts over SSH, or anything that costs money.
+- The agent box's GitHub App token has no `workflows` permission: a push that changes `.github/workflows/` is
+  refused. Put such a change in the pull request body as a patch and list it for the owner; never look for another
+  credential.
 
 ## Start
 
