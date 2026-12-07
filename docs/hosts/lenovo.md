@@ -54,7 +54,29 @@ Back up everything worth keeping first: the install wipes the disk. Pick a time 
 4. After the first boot, restore her files into `/home/alis` (owned by `alis`), then let her sign in to Chrome,
    Telegram and Zoom.
 
-Later changes: `colmena apply --on lenovo` (targets `lenovo.local`).
+## Updates
+
+lenovo updates itself (`modules/nixos/pull-upgrade.nix`). CI builds `checks.x86_64-linux.lenovo-build` on main and
+kasha publishes its manifest; an hourly timer reads kasha's latest alias for that attr
+(`/latest/znix/main/checks.x86_64-linux.lenovo-build.json`) from the LAN box `kasha.lan.zebradil.dev` first, then from
+`znix.zebradil.dev` when away from home, and substitutes the one
+`nixos-system-lenovo-*` path it lists. It never evaluates the flake or builds: a cache miss fails the run, and the next
+run retries.
+
+- Skipped on battery and on a metered connection; missed runs catch up (`Persistent=true`).
+- Applied live only while no graphical session is active and unlocked, checked after the download and right before
+  activation; otherwise, or when logind does not answer, staged for the next boot, and a later run while the laptop is
+  locked or idle switches to it. A failed staging is retried. It never reboots.
+- Never steps back to a generation older than the one it applied last; manifests carry the commit time, so a re-run of
+  an old commit's CI does not look newer.
+- Needs the realized toplevel in the cache, not only its `.drv`: CI realizes `lenovo-build` through nix-ci's
+  `realize-filter`. The updater refuses a manifest without it.
+- Enabled per host with `znix.pullUpgrade.enable`; `checks.x86_64-linux.pull-upgrade-script` runs the updater against
+  stubs.
+- Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics
+  (last run, last success, pending boot, up to date), pushed by vmagent.
+
+Until lenovo leaves the colmena hive, `colmena apply --on lenovo` (targets `lenovo.local`) still works for a manual push.
 
 ## Printer
 

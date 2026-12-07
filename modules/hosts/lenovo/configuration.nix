@@ -25,6 +25,7 @@
           nix-settings
           openssh
           pki
+          pull-upgrade
           sops
           suok
           wireless
@@ -37,6 +38,7 @@
       znix = {
         boot.enable = true;
         laptop.enable = true;
+        pullUpgrade.enable = true;
         wireless.enable = true;
       };
 
