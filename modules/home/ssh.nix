@@ -53,7 +53,20 @@ in
             UserKnownHostsFile = "/dev/null";
             StrictHostKeyChecking = "yes";
           };
-        }) sshHosts;
+        }) sshHosts
+        // {
+          # The agent-rw microVM on daddy (modules/hosts/daddy/agent-box.nix),
+          # a git remote for branches its App token cannot push, such as
+          # workflow changes. Its host key lives on the VM's volume and is in
+          # no repo, so the first connection learns it.
+          agent-rw = {
+            HostName = "10.77.0.2";
+            User = "agent";
+            ProxyJump = "daddy";
+            HostKeyAlias = "agent-rw";
+            StrictHostKeyChecking = "accept-new";
+          };
+        };
       };
     in
     {
