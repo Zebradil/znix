@@ -188,6 +188,7 @@ in
         claude
         claude-ponytail-options
         claude-ponytail
+        codex
         lsp
       ];
       home.stateVersion = "26.11";
