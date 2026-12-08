@@ -122,6 +122,21 @@ Default template (fill in only what's relevant, remove empty sections):
 - Get missing tools with `nix shell nixpkgs#<package>`; never install with `brew`.
 - `sed` and `awk` are GNU versions from Nix, on Darwin too: use `sed -i 's/…/…/'`, never BSD `sed -i ''`.
 
+### Background work and waits
+
+Every long command and every wait has a deadline, about twice the expected duration: `nix eval` of a host 10 minutes,
+a host build or a CI run 1 hour, a deploy 30 minutes. Past the deadline, report what is still running and stop waiting.
+
+- Put the deadline on the command itself (`timeout 10m nix eval …`), run it in the background, and wait for the
+  harness's completion notice. That notice is the end signal; no watcher needed.
+- When a wait loop is unavoidable, wait on the process or the system's own end state, under `timeout`:
+  `timeout 10m tail --pid="$pid" -f /dev/null`, `gh run watch`, `gh pr checks --watch`. A loop that cannot reach its
+  end state runs for hours.
+- Loop conditions that never end: `pgrep -f '<pattern>'` matches the loop's own shell, whose command line contains
+  the pattern; an empty output file also means a quiet success or a still-running task; another watcher's output
+  inherits that watcher's hang.
+- Before reporting done, stop every background task and monitor you started.
+
 ### SSH
 
 - SSH keys live in 1Password; each key use is approved by the user in person (Touch ID on Darwin, FIDO on Linux).
