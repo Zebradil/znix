@@ -7,7 +7,7 @@
 # `pull_request` events, so CI would not run on it. If the exchange fails the PR is still opened
 # with GITHUB_TOKEN, and the action says so in the PR body.
 
-name: Update flake.lock
+name: Update flake.lock (nix-ci batch test)
 
 on:
   schedule:
@@ -29,7 +29,7 @@ jobs:
       # GITHUB_TOKEN fallback only; the octo-sts token carries its own permissions.
       contents: write
       pull-requests: write
-    uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@d90b3caf28486bf3ce16ff6d98f1f12da74feb38 # v6.1.0
+    uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@wt/261209-221556-test-batch-update-builds
     with:
       # Schedule and dispatch only, so no fork can reach the self-hosted runner. The diff builds
       # go to daddy's store through the pod's NIX_CI_STORE, and are pushed to the kasha box on the
@@ -37,7 +37,8 @@ jobs:
       runs-on: homelab
       box-url: ${{ vars.KASHA_BOX_URL }}
       octo-sts-domain: sts.zebradil.dev
-      auto-merge: true
+      auto-merge: false
+      branch-name: automation/flake-update-batch-test
       diff-targets: |
         checks.x86_64-linux.d1-build
         checks.x86_64-linux.d2-build
@@ -48,7 +49,3 @@ jobs:
         checks.x86_64-linux.zebradil-tuxedo-home-build
     secrets:
       cache-signing-key: ${{ secrets.CACHE_SIGNING_KEY }}
-      cache-s3-url: ${{ vars.CACHE_S3_URL }}
-      aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-      aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-      box-token: ${{ secrets.KASHA_BOX_TOKEN }}
