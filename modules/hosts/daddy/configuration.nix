@@ -104,7 +104,6 @@
             "aws-secret-access-key"
             "kasha-token"
             "kasha-remote"
-            "acme-email"
             "acme-cloudflare-token"
           ]
           (_: {
@@ -125,7 +124,6 @@
           restartUnits = [ "kasha.service" ];
         };
         acme-env.content = ''
-          LEGO_EMAIL=${acme-email}
           CLOUDFLARE_DNS_API_TOKEN=${acme-cloudflare-token}
         '';
       };
@@ -136,6 +134,10 @@
       # lives on the HDD.
       security.acme = {
         acceptTerms = true;
+        # Set here, not through LEGO_EMAIL: the module derives the account path
+        # from this option, and with it unset the renewal check never finds the
+        # account key, so every run force-orders a new certificate.
+        defaults.email = "german.lashevich@gmail.com";
         certs.${kashaHost} = {
           dnsProvider = "cloudflare";
           # Check propagation at the zone's authoritative server: the LAN split
