@@ -176,6 +176,9 @@
           matchConfig.Name = vm.id;
           address = [ "${hostAddress}/32" ];
           routes = [ { Destination = "${vm.address}/32"; } ];
+          # The tap gets carrier only once its VM runs, and the VM starts after
+          # network-online.target, so waiting on it times out every boot.
+          linkConfig.RequiredForOnline = "no";
         }
       ) vms;
 
