@@ -18,10 +18,10 @@ directories:
   path: vendor/ponytail
 - contents:
   - git:
-      commitTitle: 'release: v1.4.272'
-      sha: 6272306c5a5a59ed1c6b604896610bfadde180cc
+      commitTitle: 'release: v1.4.302'
+      sha: e83ff258fc5826a63feb2948c9f6f9b7800d029a
       tags:
-      - v1.4.272
+      - v1.4.302
     path: .
   path: vendor/orca-skills
 - contents:
