@@ -29,7 +29,7 @@ jobs:
       # GITHUB_TOKEN fallback only; the octo-sts token carries its own permissions.
       contents: write
       pull-requests: write
-    uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@wt/261209-221556-test-batch-update-builds
+    uses: zebradil/nix-ci/.github/workflows/update-pr.yaml@wt/261209-232713-test-update-fetch-cache
     with:
       # Schedule and dispatch only, so no fork can reach the self-hosted runner. The diff builds
       # go to daddy's store through the pod's NIX_CI_STORE, and are pushed to the kasha box on the
