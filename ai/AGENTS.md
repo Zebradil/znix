@@ -109,17 +109,18 @@ the code: a why, a constraint, a non-obvious consequence, a link.
 
 ### Pull requests
 
-Keep PR descriptions **concise and reviewer-focused**: what changed, why, and anything reviewers need to know. Avoid
-walls of text.
+Keep PR descriptions **concise and reviewer-focused**: what changed, why, and anything reviewers need to know.
 
 Default template (fill in only what's relevant, remove empty sections):
 
 ```markdown
 **What**: [one-line summary of the change]
 
-**Why**: [problem being solved or motivation]
+**Why**: [problem being solved or motivation; `Closes #N` when an issue exists]
 
 **How**: [brief description of the approach, if unclear from the diff]
+
+**Tested**: [commands run, hosts built or activated; what was not tested]
 
 **Notes for reviewer**: [anything to pay attention to, risks, skipped alternatives]
 ```
