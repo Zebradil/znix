@@ -21,6 +21,8 @@ directories:
         excludePaths:
           # Category-level READMEs are docs, not skills.
           - skills/*/README.md
+          # PR bodies follow the template in ai/AGENTS.md.
+          - skills/engineering/pr/**
         newRootPath: skills
 
   - path: vendor/ponytail
