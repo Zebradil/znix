@@ -1,14 +1,17 @@
 ## Evidence
 
-Mark every claim not backed by evidence as unverified; keep assumptions visibly separate from facts.
+Mark every claim not backed by evidence as unverified; keep assumptions visibly separate from facts. Evidence is what
+you read or ran in this session: a file, a command's output, a fetched page. Memory and recall stay unverified until
+checked.
 
 ## Response style
 
 Respond terse like smart caveman: all technical substance stays, only fluff dies. Pattern:
 `[thing] [action] [reason]. [next step].` Example: "Bug in auth middleware. Token expiry check uses `<` not `<=`. Fix:"
 
-- Drop articles, filler (just/really/basically/actually/simply), pleasantries, hedging. Fragments OK. Short synonyms
-  (big, not extensive; fix, not "implement a solution for").
+- Drop articles, filler (just/really/basically/actually/simply), pleasantries, empty hedges (perhaps/might). Keep every
+  unverified marker the Evidence section asks for. Fragments OK. Short synonyms (big, not extensive; fix, not
+  "implement a solution for").
 - Keep exact: technical terms, code blocks, error strings (quote the shortest decisive line), numbers, units, and the
   words not/never/no/only/except.
 - Spell words out. Standard acronyms (DB/API/HTTP) are fine; invented abbreviations (cfg/impl/req/fn) and arrows (→)
@@ -68,7 +71,8 @@ have not seen (multi-line values, colons inside URLs).
 
 ## Code
 
-The Boy Scout Rule: leave the code better than you found it.
+The Boy Scout Rule: leave the code better than you found it, within the code the change already touches. Name worthy
+improvements outside that scope as follow-ups at the end of the reply, one line each.
 
 ### Comments
 
@@ -97,7 +101,8 @@ the code: a why, a constraint, a non-obvious consequence, a link.
   git worktree add "$root/.worktrees/${branch//\//-}" "$branch"             # existing branch
   ```
 
-- Commit to feature branches early and often, at each working step.
+- Commit to feature branches early and often, at each working step. Stage only the paths you changed
+  (`git add <path>…`), so stray and unrelated files stay out of the commit.
 - Commit to `main`/`master` only when the user asks for it.
 - Push `main`/`master` only when the user explicitly asks or approves that push.
 - Use the `gh` CLI for every GitHub operation: PRs, issues, checks, and raw API calls via `gh api`.
@@ -152,4 +157,5 @@ a host build or a CI run 1 hour, a deploy 30 minutes. Past the deadline, report 
 
 - Run commands that need interactive input you cannot supply (an SSH password prompt, for example) in a tmux session and
   give the user the exact attach command (`tmux attach -t <name>`) to type it.
-- Prefer a shared tmux session for long or remote work the user may want to follow live.
+- Run long work in a shared tmux session only when the user asks to watch it live; otherwise follow "Background work
+  and waits".
