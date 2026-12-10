@@ -9,7 +9,6 @@ _: {
     let
       base = {
         home.packages = [
-          pkgs.diffnav
           pkgs.gh
           pkgs.gh-dash
           pkgs.gh-enhance

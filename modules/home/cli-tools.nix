@@ -35,6 +35,7 @@ _: {
         bat
         broot
         delta
+        diffnav
         difftastic
         htop
         jnv
@@ -47,7 +48,6 @@ _: {
         comma
         coreutils
         curl
-        dive
         dix
         duf
         eza
@@ -56,21 +56,12 @@ _: {
         gh
         ghPrUnresolvedComments
         ghRenovateTriage
-        ghorg
         git
-        gnumake
         gnused
-        go-task
-        goreleaser
         inetutils
-        ipcalc
         jq
-        just
-        krew
         kubectl
-        kubernetes-helm
         moreutils
-        myks
         ncdu
         nh
         nix-diff
@@ -86,19 +77,13 @@ _: {
         scry
         sd
         sklad
-        skopeo
         sops
-        stern
         terraform
         usbutils
-        vals
-        velero
-        vendir
         watchexec
         wget
         yq-go
         yt-dlp
-        ytt
 
         # Notshoot
         doggo
@@ -106,24 +91,11 @@ _: {
         bind # provides dig, host and nslookup
 
         # Languages
-        cue
-
-        jsonnet
-
-        pkl
-
         go
         go-tools
         gofumpt
         golangci-lint
         gopls
-
-        kcl
-        (kcl-language-server.overrideAttrs (old: {
-          meta = old.meta // {
-            platforms = old.meta.platforms ++ [ "aarch64-darwin" ];
-          };
-        }))
 
         nil
         nixd
