@@ -63,7 +63,9 @@ kasha publishes its manifest; an hourly timer reads kasha's latest alias for tha
 `nixos-system-lenovo-*` path it lists. It never evaluates the flake or builds: a cache miss fails the run, and the next
 run retries.
 
-- Skipped on battery and on a metered connection; missed runs catch up (`Persistent=true`).
+- Skipped on battery and on a metered connection, checked again before each fetch round and before the download;
+  missed runs catch up (`Persistent=true`). A calendar event missed during suspend runs right on resume, often before
+  Wi-Fi is back, so the manifest fetch tries both URLs up to six times, 10 s apart.
 - Applied live only while no graphical session is active and unlocked, checked after the download and right before
   activation; otherwise, or when logind does not answer, staged for the next boot, and a later run while the laptop is
   locked or idle switches to it. A failed staging is retried. It never reboots.
