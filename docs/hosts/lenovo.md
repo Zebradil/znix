@@ -63,8 +63,8 @@ kasha publishes its manifest; an hourly timer reads kasha's latest alias for tha
 `nixos-system-lenovo-*` path it lists. It never evaluates the flake or builds: a cache miss fails the run, and the next
 run retries.
 
-- Skipped on battery and on a metered connection, checked again before each fetch round and before the download;
-  missed runs catch up (`Persistent=true`). A calendar event missed during suspend runs right on resume, often before
+- On battery a run only refreshes the metrics. On a metered connection it skips too, checked again before each fetch
+  round and before the download. Missed runs catch up (`Persistent=true`). A calendar event missed during suspend runs right on resume, often before
   Wi-Fi is back, so the manifest fetch tries both URLs up to six times, 10 s apart.
 - Applied live only while no graphical session is active and unlocked, checked after the download and right before
   activation; otherwise, or when logind does not answer, staged for the next boot, and a later run while the laptop is
@@ -75,8 +75,18 @@ run retries.
   `realize-filter`. The updater refuses a manifest without it.
 - Enabled per host with `znix.pullUpgrade.enable`; `checks.x86_64-linux.pull-upgrade-script` runs the updater against
   stubs.
-- Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics
-  (last run, last success, pending boot, up to date), pushed by vmagent.
+- Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics,
+  pushed by vmagent:
+  - last run, skips included;
+  - last success: up to date, switched, or booted into the staged system (absent until the first);
+  - consecutive failures: failed attempts in a row. A success or a successful staging resets it; battery and metered
+    skips, an already staged system and an older published generation leave it as it is;
+  - pending boot: a system the bootloader took waits for the next boot, and since when. The clock keeps running while
+    newer generations are staged on top and restarts after a boot;
+  - up to date: the running system is the last published target seen.
+
+  Counters and timestamps live in `/var/lib/pull-upgrade`, so they survive reboots. myks-homelab's `vmks-pull-upgrade`
+  rules alert on them.
 
 Until lenovo leaves the colmena hive, `colmena apply --on lenovo` (targets `lenovo.local`) still works for a manual push.
 

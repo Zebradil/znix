@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs the generated pull-upgrade script against stubbed loginctl, nix-store,
-# nix-env, curl, busctl and switch-to-configuration. Usage: <this> <script>
-# Conditions are single-quoted on purpose: check() evals them after each run.
-# shellcheck disable=SC2016,SC2034
+# nix-env, curl, busctl, sleep, systemd-ac-power and switch-to-configuration.
+# Usage: <this> <script>
+# Conditions are single-quoted on purpose: check() evals them after each run,
+# which is also the only caller of metric().
+# shellcheck disable=SC2016,SC2034,SC2329
 set -uo pipefail
 src=$1
 H=abcdefghijklmnopqrstuvwxyz012345
@@ -10,7 +12,8 @@ NEW=/nix/store/${H/a/b}-nixos-system-lenovo-27.05.20261201.bbb
 fails=0
 
 setup() {
-  R=$(mktemp -d)
+  # Canonical, so paths written into state match what readlink -f returns.
+  R=$(readlink -f "$(mktemp -d)")
   mkdir -p "$R/bin" "$R/state" "$R/textfile" "$R/store"
   ln -s "$R/store/old" "$R/current"
   ln -s "$R/store/old" "$R/profile"
@@ -32,6 +35,8 @@ EOF
   cat >"$R/bin/nix-env" <<EOF
 #!/usr/bin/env bash
 echo "nix-env \$*" >>"$R/log"
+[[ \$1 == -p && \$3 == --set ]] && ln -sfn "\$4" "\$2"
+exit 0
 EOF
   cat >"$R/bin/switch-to-configuration" <<EOF
 #!/usr/bin/env bash
@@ -60,6 +65,10 @@ echo "sleep \$1" >>"$R/log"
 [[ -f "$R/metered-after-sleep" ]] && touch "$R/metered"
 exit 0
 EOF
+  cat >"$R/bin/systemd-ac-power" <<EOF
+#!/usr/bin/env bash
+[[ ! -f "$R/on-battery" ]]
+EOF
   cat >"$R/bin/loginctl" <<EOF
 #!/usr/bin/env bash
 [[ -f "$R/loginctl-fails" ]] && exit 1
@@ -87,8 +96,13 @@ run() {
   echo $?
 }
 
+metric() { # name -> value in the textfile, empty when absent
+  sed -n "s/^znix_pull_upgrade_$1 //p" "$R/textfile/pull-upgrade.prom"
+}
+
 check() { # name condition
-  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; sed 's/^/     /' "$R/log" "$R/out" 2>/dev/null; fi
+  # A subshell, so a malformed value (an arithmetic error) fails this check, not the whole run.
+  if (eval "$2"); then echo "ok   $1"; else echo "FAIL $1"; fails=1; sed 's/^/     /' "$R/log" "$R/out" 2>/dev/null; fi
 }
 
 # 1: a manifest with only the .drv recipe must not activate anything.
@@ -151,5 +165,59 @@ check "metered after a retry sleep stops the run" '[[ $rc == 0 ]] && grep -q "me
 setup; manifest "$NEW"; touch "$R/metered-after-curl"
 rc=$(run)
 check "metered before the download stops the run" '[[ $rc == 0 ]] && grep -q "metered connection" "$R/out" && ! grep -q "^nix-store" "$R/log" && ! grep -q "^switch" "$R/log"'
+
+# 7: on battery the run only refreshes the metrics.
+setup; manifest "$NEW"; touch "$R/on-battery"
+rc=$(run)
+check "battery run writes metrics only" '[[ $rc == 0 ]] && ! grep -q "^curl" "$R/log" 2>/dev/null && [[ -n $(metric last_run_timestamp_seconds) && $(metric consecutive_failures) == 0 ]]'
+
+# 8: failed attempts count up, skips leave the count, a success resets it.
+setup; manifest "$NEW"; echo 99 >"$R/curl-fails"
+rc=$(run); rc=$(run)
+check "failed attempts counted" '[[ $(metric consecutive_failures) == 2 ]]'
+check "no last success before the first one" '[[ -z $(metric last_success_timestamp_seconds) ]]'
+touch "$R/on-battery"; rc=$(run)
+check "battery skip keeps the count" '[[ $(metric consecutive_failures) == 2 ]]'
+rm "$R/on-battery" "$R/curl-fails"; rc=$(run)
+check "success resets the count" '[[ $rc == 0 && $(metric consecutive_failures) == 0 && -n $(metric last_success_timestamp_seconds) ]]'
+
+# 8b: a reboot pending on its own is not a failure.
+setup; manifest "$NEW"; touch "$R/session-active"
+rc=$(run); rc=$(run)
+check "already staged is not a failure" '[[ $(metric consecutive_failures) == 0 ]] && grep -q "already staged" "$R/out"'
+
+# 9: the pending-boot clock starts once, survives later runs, restarts after a boot; booting into
+# the staged system clears it and counts as a success, also on battery.
+setup; mkdir "$R/store/new"; ln -sfn "$R/store/new" "$R/profile"; echo "$R/store/new" >"$R/state/staged"
+touch "$R/on-battery"
+rc=$(run)
+check "pending boot since recorded" '[[ $(metric pending_boot) == 1 && $(metric pending_boot_since_timestamp_seconds) -gt 0 ]]'
+echo "123 $R/store/old" >"$R/state/pending-since"; rc=$(run)
+check "pending boot since kept" '[[ $(metric pending_boot_since_timestamp_seconds) == 123 ]]'
+echo "123 /nix/store/previously-running" >"$R/state/pending-since"; rc=$(run)
+check "pending boot since restarts after a boot" '[[ $(metric pending_boot) == 1 && $(metric pending_boot_since_timestamp_seconds) -gt 123 ]]'
+ln -sfn "$R/store/new" "$R/current"; rc=$(run)
+check "boot into it clears pending" '[[ $(metric pending_boot) == 0 && $(metric pending_boot_since_timestamp_seconds) == 0 && ! -f $R/state/pending-since ]]'
+check "boot into it is a success, also on battery" '[[ -n $(metric last_success_timestamp_seconds) && ! -f $R/state/staged ]]'
+
+# 10: a failed staging moved the profile but did not start the reboot clock.
+setup; manifest "$NEW"; touch "$R/session-active" "$R/boot-fails"
+rc=$(run)
+check "failed staging is not a pending boot" '[[ $rc != 0 && $(metric pending_boot) == 0 && $(metric pending_boot_since_timestamp_seconds) == 0 && $(metric consecutive_failures) == 1 ]]'
+
+# 11: skips leave the failure streak alone.
+setup; manifest "$NEW"; echo 11 >"$R/state/failures"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
+rc=$(run)
+check "older generation keeps the failure count" '[[ $rc == 0 && $(metric consecutive_failures) == 11 ]]'
+setup; manifest "$NEW"; echo 11 >"$R/state/failures"; echo "$NEW" >"$R/state/staged"; touch "$R/session-active"
+rc=$(run)
+check "already staged keeps the failure count" '[[ $rc == 0 && $(metric consecutive_failures) == 11 ]] && grep -q "already staged" "$R/out"'
+
+# 12: up_to_date follows the advertised target even when the rollback guard skips it.
+setup; manifest "$NEW"; echo "$R/store/old" >"$R/state/target"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
+rc=$(run)
+check "older advertised target is not up to date" '[[ $(metric up_to_date) == 0 && $(<"$R/state/target") == "$NEW" ]]'
+touch "$R/on-battery"; rc=$(run)
+check "battery run keeps that" '[[ $(metric up_to_date) == 0 ]]'
 
 exit $fails
