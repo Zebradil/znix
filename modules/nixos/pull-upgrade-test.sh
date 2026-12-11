@@ -39,11 +39,11 @@ echo "switch \$1" >>"$R/log"
 [[ \$1 == boot && -f "$R/boot-fails" ]] && exit 1
 exit 0
 EOF
-  cat >"$R/bin/busctl" <<'EOF'
+  # NMMetered 4 (guess-no) until a test marks the connection metered.
+  cat >"$R/bin/busctl" <<EOF
 #!/usr/bin/env bash
-echo "u 4"
+if [[ -f "$R/metered" ]]; then echo "u 1"; else echo "u 4"; fi
 EOF
-  # Fails while the curl-fails counter file holds a positive number.
   cat >"$R/bin/curl" <<EOF
 #!/usr/bin/env bash
 echo "curl" >>"$R/log"
@@ -51,11 +51,14 @@ if [[ -f "$R/curl-fails" ]]; then
   n=\$(<"$R/curl-fails")
   if ((n > 0)); then echo \$((n - 1)) >"$R/curl-fails"; exit 6; fi
 fi
+[[ -f "$R/metered-after-curl" ]] && touch "$R/metered"
 cat "$R/manifest"
 EOF
   cat >"$R/bin/sleep" <<EOF
 #!/usr/bin/env bash
 echo "sleep \$1" >>"$R/log"
+[[ -f "$R/metered-after-sleep" ]] && touch "$R/metered"
+exit 0
 EOF
   cat >"$R/bin/loginctl" <<EOF
 #!/usr/bin/env bash
@@ -138,5 +141,15 @@ check "manifest fetch retried after a failed round" '[[ $rc == 0 ]] && [[ $(grep
 setup; manifest "$NEW"; echo 99 >"$R/curl-fails"
 rc=$(run)
 check "unreachable manifest gives up quietly" '[[ $rc == 0 ]] && [[ $(grep -c "^curl" "$R/log") == 12 ]] && [[ $(grep -c "^sleep" "$R/log") == 5 ]] && ! grep -q "^switch" "$R/log"'
+
+# 6: the connection turns metered while the run waits for the network.
+setup; manifest "$NEW"; echo 2 >"$R/curl-fails"; touch "$R/metered-after-sleep"
+rc=$(run)
+check "metered after a retry sleep stops the run" '[[ $rc == 0 ]] && grep -q "metered connection" "$R/out" && [[ $(grep -c "^curl" "$R/log") == 2 ]] && ! grep -q "^nix-store" "$R/log" && ! grep -q "^switch" "$R/log"'
+
+# 6b: metered between the manifest fetch and the download.
+setup; manifest "$NEW"; touch "$R/metered-after-curl"
+rc=$(run)
+check "metered before the download stops the run" '[[ $rc == 0 ]] && grep -q "metered connection" "$R/out" && ! grep -q "^nix-store" "$R/log" && ! grep -q "^switch" "$R/log"'
 
 exit $fails

@@ -77,19 +77,26 @@ _: {
           trap write_metrics EXIT
 
           # NMMetered: 1 yes, 3 guess-yes. A phone hotspot is the case to avoid.
-          metered=$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
-            org.freedesktop.NetworkManager Metered 2>/dev/null | cut -d' ' -f2 || true)
-          if [[ $metered == 1 || $metered == 3 ]]; then
-            echo "metered connection, skipping"
-            exit 0
-          fi
+          # Checked before every fetch round and again before the download:
+          # the connection can change while a run waits for the network.
+          skip_if_metered() {
+            local metered
+            metered=$(busctl get-property org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
+              org.freedesktop.NetworkManager Metered 2>/dev/null | cut -d' ' -f2 || true)
+            if [[ $metered == 1 || $metered == 3 ]]; then
+              echo "metered connection, skipping"
+              exit 0
+            fi
+          }
 
-          # After resume, the Persistent timer fires before Wi-Fi and DNS are
-          # back (network-online.target only gates boot), so the whole URL list
-          # is retried for about a minute. Retrying each URL on its own would
-          # stall every run away from home on the unresolvable LAN name.
+          # A calendar event missed during suspend runs right on resume, often
+          # before Wi-Fi and DNS are back (network-online.target only gates
+          # boot), so the whole URL list is retried for about a minute.
+          # Retrying each URL on its own would stall every run away from home
+          # on the unresolvable LAN name.
           manifest=""
           for attempt in 1 2 3 4 5 6; do
+            skip_if_metered
             for url in ${lib.escapeShellArgs urls}; do
               if manifest=$(curl -fsS --connect-timeout 5 --max-time 60 "$url"); then
                 echo "latest manifest from $url"
@@ -145,6 +152,7 @@ _: {
             done <<<"$sessions"
           }
 
+          skip_if_metered
           echo "realising $target"
           nix-store --realise "$target" --option max-jobs 0 --option builders "" >/dev/null
 
