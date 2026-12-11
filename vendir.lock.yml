@@ -26,10 +26,10 @@ directories:
   path: vendor/orca-skills
 - contents:
   - git:
-      commitTitle: 'chore(main): release 0.12.0 (#70)...'
-      sha: b02d0071d467b6a2d7b646ecf05567cf2c11f9de
+      commitTitle: 'chore(main): release 0.14.0 (#99)...'
+      sha: 87bcec93fa703bad272b8108e39d9d3ec657aaff
       tags:
-      - v0.12.0
+      - v0.14.0
     path: .
   path: vendor/docs-kit
 kind: LockConfig

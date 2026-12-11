@@ -1,6 +1,6 @@
 # Gap report format
 
-The gap report lives at `docs/.audit.md` in the consuming project. `docs-audit` writes it; `docs-write` reads it, picks one gap, and updates that gap's status. Plain Markdown, parseable line by line.
+The gap report lives at `docs/.audit.md` in the consuming project. `docs-audit` writes it; `docs-write` reads it, picks the ready gaps, and updates each one's status. Plain Markdown, parseable line by line.
 
 ## Structure
 
@@ -19,8 +19,8 @@ A gap is the heading `## G<n>: <title>` and everything up to the next `## ` head
 | `target` | a path | File to create or edit, relative to the repository root |
 | `depends-on` | `G<n>`, comma separated | Optional. Gaps that must close first |
 | `evidence` | nested list | One item per fact: `` `path:line` `` or `` `path:start-end` `` plus what it shows, or `` `command` `` plus the decisive output line. An item with neither starts with `unverified:` |
-| `action` | one paragraph | What to do, sized for one run of the `fix-by` owner: one page to write, or one set of edits to one file. Names the seed material to draw from |
-| `issue` | `#<n>` | Optional. Issue filed for this gap |
+| `action` | one paragraph | What to do, sized for one commit of the `fix-by` owner: one page to write, or one set of edits to one file. Names the seed material to draw from |
+| `issue` | `#<n>` | Optional. The one issue filed for the report; every gap in it has the same number. A PR closing gaps ends its body with `Closes #<n>` when it leaves no gap with that number `open` or `partial`, `Refs #<n>` otherwise |
 | `resolution` | one line | Optional. Added by `docs-write` or `docs-bootstrap`: commit or PR, and what is left when `partial` |
 
 IDs are stable across runs: a re-audit keeps the ID of every gap it still finds, drops gaps it no longer finds, and numbers new gaps after the highest ID in the previous report.
