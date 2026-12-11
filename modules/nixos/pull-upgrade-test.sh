@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs the generated pull-upgrade script against stubbed loginctl, nix-store,
-# nix-env, curl, busctl and switch-to-configuration. Usage: <this> <script>
-# Conditions are single-quoted on purpose: check() evals them after each run.
-# shellcheck disable=SC2016,SC2034
+# nix-env, curl, busctl, sleep, systemd-ac-power and switch-to-configuration.
+# Usage: <this> <script>
+# Conditions are single-quoted on purpose: check() evals them after each run,
+# which is also the only caller of metric().
+# shellcheck disable=SC2016,SC2034,SC2329
 set -uo pipefail
 src=$1
 H=abcdefghijklmnopqrstuvwxyz012345
@@ -60,6 +62,10 @@ echo "sleep \$1" >>"$R/log"
 [[ -f "$R/metered-after-sleep" ]] && touch "$R/metered"
 exit 0
 EOF
+  cat >"$R/bin/systemd-ac-power" <<EOF
+#!/usr/bin/env bash
+[[ ! -f "$R/on-battery" ]]
+EOF
   cat >"$R/bin/loginctl" <<EOF
 #!/usr/bin/env bash
 [[ -f "$R/loginctl-fails" ]] && exit 1
@@ -85,6 +91,10 @@ manifest() { # closure entries...
 run() {
   STATE_DIRECTORY=$R/state PATH="$R/bin:$PATH" bash "$R/run.sh" >>"$R/out" 2>&1
   echo $?
+}
+
+metric() { # name -> value in the textfile, empty when absent
+  sed -n "s/^znix_pull_upgrade_$1 //p" "$R/textfile/pull-upgrade.prom"
 }
 
 check() { # name condition
@@ -151,5 +161,34 @@ check "metered after a retry sleep stops the run" '[[ $rc == 0 ]] && grep -q "me
 setup; manifest "$NEW"; touch "$R/metered-after-curl"
 rc=$(run)
 check "metered before the download stops the run" '[[ $rc == 0 ]] && grep -q "metered connection" "$R/out" && ! grep -q "^nix-store" "$R/log" && ! grep -q "^switch" "$R/log"'
+
+# 7: on battery the run only refreshes the metrics.
+setup; manifest "$NEW"; touch "$R/on-battery"
+rc=$(run)
+check "battery run writes metrics only" '[[ $rc == 0 ]] && ! grep -q "^curl" "$R/log" 2>/dev/null && [[ -n $(metric last_run_timestamp_seconds) && $(metric consecutive_failures) == 0 ]]'
+
+# 8: failed attempts count up, skips leave the count, a success resets it.
+setup; manifest "$NEW"; echo 99 >"$R/curl-fails"
+rc=$(run); rc=$(run)
+check "failed attempts counted" '[[ $(metric consecutive_failures) == 2 ]]'
+check "no last success before the first one" '[[ -z $(metric last_success_timestamp_seconds) ]]'
+touch "$R/on-battery"; rc=$(run)
+check "battery skip keeps the count" '[[ $(metric consecutive_failures) == 2 ]]'
+rm "$R/on-battery" "$R/curl-fails"; rc=$(run)
+check "success resets the count" '[[ $rc == 0 && $(metric consecutive_failures) == 0 && -n $(metric last_success_timestamp_seconds) ]]'
+
+# 8b: a reboot pending on its own is not a failure.
+setup; manifest "$NEW"; touch "$R/session-active"
+rc=$(run); rc=$(run)
+check "already staged is not a failure" '[[ $(metric consecutive_failures) == 0 ]] && grep -q "already staged" "$R/out"'
+
+# 9: the pending-boot clock starts once and survives later runs; a boot clears it.
+setup; mkdir "$R/store/new"; ln -sfn "$R/store/new" "$R/profile"; touch "$R/on-battery"
+rc=$(run)
+check "pending boot since recorded" '[[ $(metric pending_boot) == 1 && $(metric pending_boot_since_timestamp_seconds) -gt 0 ]]'
+echo 123 >"$R/state/pending-since"; rc=$(run)
+check "pending boot since kept" '[[ $(metric pending_boot_since_timestamp_seconds) == 123 ]]'
+ln -sfn "$R/store/new" "$R/current"; rc=$(run)
+check "boot into it clears pending" '[[ $(metric pending_boot) == 0 && $(metric pending_boot_since_timestamp_seconds) == 0 && ! -f $R/state/pending-since ]]'
 
 exit $fails

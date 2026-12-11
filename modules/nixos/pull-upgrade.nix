@@ -48,33 +48,62 @@ _: {
           current=$(readlink -f /run/current-system)
           target=""
 
+          # Outcome of this run for the failure counter: empty when it stopped
+          # before fetching (battery, metered), fail until a path below ends
+          # it as ok.
+          result=""
+
           # The textfile collector reads whatever is there, so every exit path
-          # leaves a complete file.
+          # leaves a complete file. It lives in /run; what must outlive a
+          # reboot is kept in $state.
           write_metrics() {
-            local profile pending=0 up_to_date=0 last_success=0
+            local running profile pending=0 pending_since=0 up_to_date=0 failures=0 known_target=""
+            running=$(readlink -f /run/current-system)
             profile=$(readlink -f /nix/var/nix/profiles/system)
-            [[ $profile != "$(readlink -f /run/current-system)" ]] && pending=1
-            [[ -n $target && $target == "$(readlink -f /run/current-system)" ]] && up_to_date=1
-            [[ -f $state/last-success ]] && last_success=$(<"$state/last-success")
+            [[ -f $state/failures ]] && failures=$(<"$state/failures")
+            case $result in
+              fail) failures=$((failures + 1)) ;;
+              ok) failures=0 ;;
+            esac
+            echo "$failures" >"$state/failures"
+            # Kept from the first run that saw the reboot pending, so staging a
+            # newer generation does not restart the clock.
+            if [[ $profile != "$running" ]]; then
+              pending=1
+              [[ -f $state/pending-since ]] || echo "$now" >"$state/pending-since"
+              pending_since=$(<"$state/pending-since")
+            else
+              rm -f "$state/pending-since"
+            fi
+            [[ -f $state/target ]] && known_target=$(<"$state/target")
+            [[ -n $known_target && $known_target == "$running" ]] && up_to_date=1
+            metric() {
+              printf '# HELP znix_pull_upgrade_%s %s\n# TYPE znix_pull_upgrade_%s gauge\nznix_pull_upgrade_%s %s\n' \
+                "$1" "$2" "$1" "$1" "$3"
+            }
             tmp=$(mktemp -p ${textfileDir})
-            cat >"$tmp" <<EOF
-          # HELP znix_pull_upgrade_last_run_timestamp_seconds Start of the last pull-upgrade run.
-          # TYPE znix_pull_upgrade_last_run_timestamp_seconds gauge
-          znix_pull_upgrade_last_run_timestamp_seconds $now
-          # HELP znix_pull_upgrade_last_success_timestamp_seconds Last run that reached the published target.
-          # TYPE znix_pull_upgrade_last_success_timestamp_seconds gauge
-          znix_pull_upgrade_last_success_timestamp_seconds $last_success
-          # HELP znix_pull_upgrade_pending_boot 1 while the system profile differs from the running system.
-          # TYPE znix_pull_upgrade_pending_boot gauge
-          znix_pull_upgrade_pending_boot $pending
-          # HELP znix_pull_upgrade_up_to_date 1 when the running system is the published target.
-          # TYPE znix_pull_upgrade_up_to_date gauge
-          znix_pull_upgrade_up_to_date $up_to_date
-          EOF
+            {
+              metric last_run_timestamp_seconds "Start of the last run, battery and metered skips included." "$now"
+              metric consecutive_failures "Upgrade attempts in a row that failed; skips do not count." "$failures"
+              metric pending_boot "1 while the system profile differs from the running system." "$pending"
+              metric pending_boot_since_timestamp_seconds "First run that saw the pending boot, 0 when none." "$pending_since"
+              metric up_to_date "1 when the running system is the last published target seen." "$up_to_date"
+              # Absent until the first success: 0 would read as 1970.
+              if [[ -f $state/last-success ]]; then
+                metric last_success_timestamp_seconds "Last run that reached the published target." "$(<"$state/last-success")"
+              fi
+            } >"$tmp"
             chmod 0644 "$tmp"
             mv "$tmp" ${textfileDir}/pull-upgrade.prom
           }
           trap write_metrics EXIT
+
+          # The unit runs on battery too, only to keep the metrics current
+          # after a boot on battery; the upgrade itself waits for AC.
+          if ! systemd-ac-power; then
+            echo "on battery, skipping"
+            exit 0
+          fi
 
           # NMMetered: 1 yes, 3 guess-yes. A phone hotspot is the case to avoid.
           # Checked before every fetch round and again before the download:
@@ -85,6 +114,7 @@ _: {
               org.freedesktop.NetworkManager Metered 2>/dev/null | cut -d' ' -f2 || true)
             if [[ $metered == 1 || $metered == 3 ]]; then
               echo "metered connection, skipping"
+              result=""
               exit 0
             fi
           }
@@ -94,6 +124,7 @@ _: {
           # boot), so the whole URL list is retried for about a minute.
           # Retrying each URL on its own would stall every run away from home
           # on the unresolvable LAN name.
+          result=fail
           manifest=""
           for attempt in 1 2 3 4 5 6; do
             skip_if_metered
@@ -124,13 +155,16 @@ _: {
           # older generation, whatever the alias says.
           if [[ -f $state/applied-timestamp && $stamp < $(<"$state/applied-timestamp") ]]; then
             echo "published generation $stamp is older than the applied one, skipping"
+            result=ok
             exit 0
           fi
+          echo "$target" >"$state/target"
 
           if [[ $target == "$current" ]]; then
             rm -f "$state/staged"
             echo "$now" >"$state/last-success"
             echo "up to date: $target"
+            result=ok
             exit 0
           fi
 
@@ -164,6 +198,7 @@ _: {
           [[ -f $state/staged ]] && staged=$(<"$state/staged")
           if [[ $op == boot && $staged == "$target" ]]; then
             echo "already staged for next boot: $target"
+            result=ok
             exit 0
           fi
 
@@ -179,6 +214,7 @@ _: {
             rm -f "$state/staged"
             echo "$now" >"$state/last-success"
           fi
+          result=ok
         '';
       };
     in
@@ -196,7 +232,6 @@ _: {
           stopIfChanged = false;
           wants = [ "network-online.target" ];
           after = [ "network-online.target" ];
-          unitConfig.ConditionACPower = true;
           serviceConfig = {
             Type = "oneshot";
             ExecStart = lib.getExe pull-upgrade;
