@@ -46,6 +46,21 @@
       # BIOS, NVMe and Thunderbolt firmware come from LVFS.
       services.fwupd.enable = true;
 
+      systemd.services.ssh-sleep-inhibitor = {
+        description = "Keep Lenovo awake on AC during SSH sessions";
+        wantedBy = [ "multi-user.target" ];
+        wants = [ "upower.service" ];
+        after = [
+          "systemd-logind.service"
+          "upower.service"
+        ];
+        serviceConfig = {
+          ExecStart = "${pkgs.gjs}/bin/gjs -m ${./ssh-sleep-inhibitor.js}";
+          Restart = "on-failure";
+          RestartSec = "2s";
+        };
+      };
+
       # A home laptop: a fixed zone beats GeoClue lookups, which time out here
       # and leave the clock on UTC. locale's default Europe/Berlin applies.
       services.automatic-timezoned.enable = lib.mkForce false;
@@ -95,6 +110,7 @@
           publish-addresses = true;
         };
       };
+
       hardware.printers.ensurePrinters = [
         {
           name = "Brother-DCP-L2530DW";
