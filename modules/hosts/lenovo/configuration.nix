@@ -46,6 +46,41 @@
       # BIOS, NVMe and Thunderbolt firmware come from LVFS.
       services.fwupd.enable = true;
 
+      # Keeps remote administration alive through GNOME's idle suspend: one
+      # sleep lock held while on AC with a logged-in SSH session.
+      systemd.services.ssh-sleep-inhibitor =
+        let
+          sshOnAc = pkgs.writeShellScript "ssh-on-ac" ''
+            [ "$(cat /sys/class/power_supply/AC/online)" = 1 ] || exit 1
+            for s in $(loginctl list-sessions --no-legend | awk '{print $1}'); do
+              props=$(loginctl show-session "$s" -p Service -p State 2>/dev/null) || continue
+              grep -qx Service=sshd <<<"$props" && ! grep -qx State=closing <<<"$props" && exit 0
+            done
+            exit 1
+          '';
+        in
+        {
+          description = "Block sleep while on AC with an SSH login open";
+          wantedBy = [ "multi-user.target" ];
+          path = [ pkgs.gawk ];
+          serviceConfig = {
+            Restart = "on-failure";
+            RestartSec = "10s";
+          };
+          # shortcut: polls every 10 s, so a login can go unprotected that long;
+          # switch to logind D-Bus signals if that ever matters.
+          script = ''
+            while true; do
+              if ${sshOnAc}; then
+                systemd-inhibit --what=sleep --who=ssh-sleep-inhibitor \
+                  --why="SSH login open on AC" \
+                  ${pkgs.runtimeShell} -c 'while ${sshOnAc}; do sleep 10; done'
+              fi
+              sleep 10
+            done
+          '';
+        };
+
       # A home laptop: a fixed zone beats GeoClue lookups, which time out here
       # and leave the clock on UTC. locale's default Europe/Berlin applies.
       services.automatic-timezoned.enable = lib.mkForce false;
