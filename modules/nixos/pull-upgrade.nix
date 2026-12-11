@@ -84,12 +84,19 @@ _: {
             exit 0
           fi
 
+          # After resume, the Persistent timer fires before Wi-Fi and DNS are
+          # back (network-online.target only gates boot), so the whole URL list
+          # is retried for about a minute. Retrying each URL on its own would
+          # stall every run away from home on the unresolvable LAN name.
           manifest=""
-          for url in ${lib.escapeShellArgs urls}; do
-            if manifest=$(curl -fsS --connect-timeout 5 --max-time 60 "$url"); then
-              echo "latest manifest from $url"
-              break
-            fi
+          for attempt in 1 2 3 4 5 6; do
+            for url in ${lib.escapeShellArgs urls}; do
+              if manifest=$(curl -fsS --connect-timeout 5 --max-time 60 "$url"); then
+                echo "latest manifest from $url"
+                break 2
+              fi
+            done
+            if ((attempt < 6)); then sleep 10; fi
           done
           if [[ -z $manifest ]]; then
             echo "latest manifest unreachable, retrying next run"

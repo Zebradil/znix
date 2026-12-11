@@ -43,9 +43,19 @@ EOF
 #!/usr/bin/env bash
 echo "u 4"
 EOF
+  # Fails while the curl-fails counter file holds a positive number.
   cat >"$R/bin/curl" <<EOF
 #!/usr/bin/env bash
+echo "curl" >>"$R/log"
+if [[ -f "$R/curl-fails" ]]; then
+  n=\$(<"$R/curl-fails")
+  if ((n > 0)); then echo \$((n - 1)) >"$R/curl-fails"; exit 6; fi
+fi
 cat "$R/manifest"
+EOF
+  cat >"$R/bin/sleep" <<EOF
+#!/usr/bin/env bash
+echo "sleep \$1" >>"$R/log"
 EOF
   cat >"$R/bin/loginctl" <<EOF
 #!/usr/bin/env bash
@@ -118,5 +128,15 @@ check "successful staging not repeated" '[[ $rc == 0 ]] && ! grep -q "^switch" "
 setup; manifest "$NEW"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
 rc=$(run)
 check "older generation skipped" '[[ $rc == 0 ]] && ! grep -q "^switch" "$R/log" 2>/dev/null'
+
+# 5: network not back yet after resume: both URLs fail once, the retry applies.
+setup; manifest "$NEW"; echo 2 >"$R/curl-fails"
+rc=$(run)
+check "manifest fetch retried after a failed round" '[[ $rc == 0 ]] && [[ $(grep -c "^curl" "$R/log") == 3 ]] && [[ $(grep -c "^sleep" "$R/log") == 1 ]] && grep -qx "switch switch" "$R/log"'
+
+# 5b: still offline after every round: no activation, no failure.
+setup; manifest "$NEW"; echo 99 >"$R/curl-fails"
+rc=$(run)
+check "unreachable manifest gives up quietly" '[[ $rc == 0 ]] && [[ $(grep -c "^curl" "$R/log") == 12 ]] && [[ $(grep -c "^sleep" "$R/log") == 5 ]] && ! grep -q "^switch" "$R/log"'
 
 exit $fails
