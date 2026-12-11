@@ -23,10 +23,17 @@ _: {
         remoteWrite.url = "https://vmagent.lan.zebradil.dev/api/v1/write";
         prometheusConfig.scrape_configs = [
           {
-            job_name = "node";
+            # The homelab's node alerts (failed units, filesystems) select
+            # job="node-exporter".
+            job_name = "node-exporter";
             scrape_interval = "30s";
             static_configs = [
-              { targets = [ "127.0.0.1:${toString config.services.prometheus.exporters.node.port}" ]; }
+              {
+                targets = [ "127.0.0.1:${toString config.services.prometheus.exporters.node.port}" ];
+                # Those rules group by instance; every pushing host scrapes
+                # the same localhost address.
+                labels.instance = config.networking.hostName;
+              }
             ];
           }
         ];
