@@ -53,7 +53,7 @@ Field sources, first hit wins. `docs/.audit.md` with a `fix-by: docs-bootstrap` 
 | `repo` | `gh repo view --json url -q .url`; else Cargo `repository`, `go.mod` module path, GitHub links in README or CHANGELOG |
 | `theme` | `default` |
 | `logo` | An SVG logo already in the repository, copied to `docs/src/assets/`; omit when there is none |
-| `install` | README's own order. Only commands that install without secrets or config: `docker pull <image>` rather than a `docker run` needing env, `nix profile install github:<owner>/<repo>` when the flake has `packages.default`, `cargo install <crate>` only when the crate is on crates.io (`curl -s https://crates.io/api/v1/crates/<crate>`), else `cargo install --git <repo>`, `go install <module>/<main pkg>@latest`, Homebrew from goreleaser `brews` |
+| `install` | README's own order. Only commands that install without secrets or config: `docker pull <image>` rather than a `docker run` needing env, `nix run github:<owner>/<repo> -- --help` (label `Nix (run)`) then `nix profile install github:<owner>/<repo>` (label `Nix (profile)`) when the flake has `packages.default`, `cargo install <crate>` only when the crate is on crates.io (`curl -s https://crates.io/api/v1/crates/<crate>`), else `cargo install --git <repo>`, `go install <module>/<main pkg>@latest`, Homebrew from goreleaser `brews` |
 | `headline`, `eyebrow`, `description` | Optional. README's opening: a headline no longer than the tagline, a category label, a one-to-three sentence lede; omit when the README has none |
 | `features` | 3 to 6 from README capability claims, each backed by code |
 | `flow` | Optional. Only connections the README or code states: who pushes to or reads from the project, what it syncs with; omit otherwise |
