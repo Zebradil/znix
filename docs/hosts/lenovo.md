@@ -76,8 +76,15 @@ run retries.
 - Enabled per host with `znix.pullUpgrade.enable`; `checks.x86_64-linux.pull-upgrade-script` runs the updater against
   stubs.
 - Status: `systemctl status pull-upgrade`, `journalctl -u pull-upgrade`, and the `znix_pull_upgrade_*` metrics,
-  pushed by vmagent: last run (skips included), last success (absent until the first), consecutive failures (failed
-  attempts in a row; skips, staging and waiting for a reboot do not count), pending boot and since when, up to date.
+  pushed by vmagent:
+  - last run, skips included;
+  - last success: up to date, switched, or booted into the staged system (absent until the first);
+  - consecutive failures: failed attempts in a row. A success or a successful staging resets it; battery and metered
+    skips, an already staged system and an older published generation leave it as it is;
+  - pending boot: a system the bootloader took waits for the next boot, and since when. The clock keeps running while
+    newer generations are staged on top and restarts after a boot;
+  - up to date: the running system is the last published target seen.
+
   Counters and timestamps live in `/var/lib/pull-upgrade`, so they survive reboots. myks-homelab's `vmks-pull-upgrade`
   rules alert on them.
 

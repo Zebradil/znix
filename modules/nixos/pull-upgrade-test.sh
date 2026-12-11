@@ -12,7 +12,8 @@ NEW=/nix/store/${H/a/b}-nixos-system-lenovo-27.05.20261201.bbb
 fails=0
 
 setup() {
-  R=$(mktemp -d)
+  # Canonical, so paths written into state match what readlink -f returns.
+  R=$(readlink -f "$(mktemp -d)")
   mkdir -p "$R/bin" "$R/state" "$R/textfile" "$R/store"
   ln -s "$R/store/old" "$R/current"
   ln -s "$R/store/old" "$R/profile"
@@ -34,6 +35,8 @@ EOF
   cat >"$R/bin/nix-env" <<EOF
 #!/usr/bin/env bash
 echo "nix-env \$*" >>"$R/log"
+[[ \$1 == -p && \$3 == --set ]] && ln -sfn "\$4" "\$2"
+exit 0
 EOF
   cat >"$R/bin/switch-to-configuration" <<EOF
 #!/usr/bin/env bash
@@ -98,7 +101,8 @@ metric() { # name -> value in the textfile, empty when absent
 }
 
 check() { # name condition
-  if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; sed 's/^/     /' "$R/log" "$R/out" 2>/dev/null; fi
+  # A subshell, so a malformed value (an arithmetic error) fails this check, not the whole run.
+  if (eval "$2"); then echo "ok   $1"; else echo "FAIL $1"; fails=1; sed 's/^/     /' "$R/log" "$R/out" 2>/dev/null; fi
 }
 
 # 1: a manifest with only the .drv recipe must not activate anything.
@@ -182,13 +186,38 @@ setup; manifest "$NEW"; touch "$R/session-active"
 rc=$(run); rc=$(run)
 check "already staged is not a failure" '[[ $(metric consecutive_failures) == 0 ]] && grep -q "already staged" "$R/out"'
 
-# 9: the pending-boot clock starts once and survives later runs; a boot clears it.
-setup; mkdir "$R/store/new"; ln -sfn "$R/store/new" "$R/profile"; touch "$R/on-battery"
+# 9: the pending-boot clock starts once, survives later runs, restarts after a boot; booting into
+# the staged system clears it and counts as a success, also on battery.
+setup; mkdir "$R/store/new"; ln -sfn "$R/store/new" "$R/profile"; echo "$R/store/new" >"$R/state/staged"
+touch "$R/on-battery"
 rc=$(run)
 check "pending boot since recorded" '[[ $(metric pending_boot) == 1 && $(metric pending_boot_since_timestamp_seconds) -gt 0 ]]'
-echo 123 >"$R/state/pending-since"; rc=$(run)
+echo "123 $R/store/old" >"$R/state/pending-since"; rc=$(run)
 check "pending boot since kept" '[[ $(metric pending_boot_since_timestamp_seconds) == 123 ]]'
+echo "123 /nix/store/previously-running" >"$R/state/pending-since"; rc=$(run)
+check "pending boot since restarts after a boot" '[[ $(metric pending_boot) == 1 && $(metric pending_boot_since_timestamp_seconds) -gt 123 ]]'
 ln -sfn "$R/store/new" "$R/current"; rc=$(run)
 check "boot into it clears pending" '[[ $(metric pending_boot) == 0 && $(metric pending_boot_since_timestamp_seconds) == 0 && ! -f $R/state/pending-since ]]'
+check "boot into it is a success, also on battery" '[[ -n $(metric last_success_timestamp_seconds) && ! -f $R/state/staged ]]'
+
+# 10: a failed staging moved the profile but did not start the reboot clock.
+setup; manifest "$NEW"; touch "$R/session-active" "$R/boot-fails"
+rc=$(run)
+check "failed staging is not a pending boot" '[[ $rc != 0 && $(metric pending_boot) == 0 && $(metric pending_boot_since_timestamp_seconds) == 0 && $(metric consecutive_failures) == 1 ]]'
+
+# 11: skips leave the failure streak alone.
+setup; manifest "$NEW"; echo 11 >"$R/state/failures"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
+rc=$(run)
+check "older generation keeps the failure count" '[[ $rc == 0 && $(metric consecutive_failures) == 11 ]]'
+setup; manifest "$NEW"; echo 11 >"$R/state/failures"; echo "$NEW" >"$R/state/staged"; touch "$R/session-active"
+rc=$(run)
+check "already staged keeps the failure count" '[[ $rc == 0 && $(metric consecutive_failures) == 11 ]] && grep -q "already staged" "$R/out"'
+
+# 12: up_to_date follows the advertised target even when the rollback guard skips it.
+setup; manifest "$NEW"; echo "$R/store/old" >"$R/state/target"; echo 2026-12-07T00:00:00Z >"$R/state/applied-timestamp"
+rc=$(run)
+check "older advertised target is not up to date" '[[ $(metric up_to_date) == 0 && $(<"$R/state/target") == "$NEW" ]]'
+touch "$R/on-battery"; rc=$(run)
+check "battery run keeps that" '[[ $(metric up_to_date) == 0 ]]'
 
 exit $fails

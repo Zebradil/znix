@@ -48,16 +48,17 @@ _: {
           current=$(readlink -f /run/current-system)
           target=""
 
-          # Outcome of this run for the failure counter: empty when it stopped
-          # before fetching (battery, metered), fail until a path below ends
-          # it as ok.
+          # Outcome of this run for the failure counter: fail from the fetch on
+          # until a path below ends it as ok; reset to empty by the skips that
+          # are neither (battery, metered connection, already staged, older
+          # published generation), which leave the count as it is.
           result=""
 
           # The textfile collector reads whatever is there, so every exit path
           # leaves a complete file. It lives in /run; what must outlive a
           # reboot is kept in $state.
           write_metrics() {
-            local running profile pending=0 pending_since=0 up_to_date=0 failures=0 known_target=""
+            local running profile staged="" since="" since_running="" pending=0 pending_since=0 up_to_date=0 failures=0 known_target=""
             running=$(readlink -f /run/current-system)
             profile=$(readlink -f /nix/var/nix/profiles/system)
             [[ -f $state/failures ]] && failures=$(<"$state/failures")
@@ -66,12 +67,19 @@ _: {
               ok) failures=0 ;;
             esac
             echo "$failures" >"$state/failures"
-            # Kept from the first run that saw the reboot pending, so staging a
-            # newer generation does not restart the clock.
-            if [[ $profile != "$running" ]]; then
+            # Pending only once the bootloader took the profile: the staged
+            # marker is written after that. The clock keeps the running system
+            # it started under, so staging a newer generation keeps it and a
+            # boot restarts it.
+            [[ -f $state/staged ]] && staged=$(<"$state/staged")
+            if [[ -n $staged && $staged == "$profile" && $profile != "$running" ]]; then
               pending=1
-              [[ -f $state/pending-since ]] || echo "$now" >"$state/pending-since"
-              pending_since=$(<"$state/pending-since")
+              [[ -f $state/pending-since ]] && read -r since since_running <"$state/pending-since"
+              if [[ -z $since || $since_running != "$running" ]]; then
+                since=$now
+                echo "$since $running" >"$state/pending-since"
+              fi
+              pending_since=$since
             else
               rm -f "$state/pending-since"
             fi
@@ -85,7 +93,7 @@ _: {
             {
               metric last_run_timestamp_seconds "Start of the last run, battery and metered skips included." "$now"
               metric consecutive_failures "Upgrade attempts in a row that failed; skips do not count." "$failures"
-              metric pending_boot "1 while the system profile differs from the running system." "$pending"
+              metric pending_boot "1 while a staged system waits for the next boot." "$pending"
               metric pending_boot_since_timestamp_seconds "First run that saw the pending boot, 0 when none." "$pending_since"
               metric up_to_date "1 when the running system is the last published target seen." "$up_to_date"
               # Absent until the first success: 0 would read as 1970.
@@ -97,6 +105,13 @@ _: {
             mv "$tmp" ${textfileDir}/pull-upgrade.prom
           }
           trap write_metrics EXIT
+
+          # Booting into the staged system completes that upgrade, and a run
+          # on battery may be the first to see it.
+          if [[ -f $state/staged && $(<"$state/staged") == "$current" ]]; then
+            rm -f "$state/staged"
+            echo "$now" >"$state/last-success"
+          fi
 
           # The unit runs on battery too, only to keep the metrics current
           # after a boot on battery; the upgrade itself waits for AC.
@@ -150,15 +165,15 @@ _: {
             | if length == 1 then .[0] else error("want one toplevel, got \(length)") end
           ' <<<"$manifest")
           stamp=$(jq -r .timestamp <<<"$manifest")
+          echo "$target" >"$state/target"
 
           # RFC 3339 UTC timestamps compare as strings. Never step back to an
           # older generation, whatever the alias says.
           if [[ -f $state/applied-timestamp && $stamp < $(<"$state/applied-timestamp") ]]; then
             echo "published generation $stamp is older than the applied one, skipping"
-            result=ok
+            result=""
             exit 0
           fi
-          echo "$target" >"$state/target"
 
           if [[ $target == "$current" ]]; then
             rm -f "$state/staged"
@@ -198,7 +213,7 @@ _: {
           [[ -f $state/staged ]] && staged=$(<"$state/staged")
           if [[ $op == boot && $staged == "$target" ]]; then
             echo "already staged for next boot: $target"
-            result=ok
+            result=""
             exit 0
           fi
 
