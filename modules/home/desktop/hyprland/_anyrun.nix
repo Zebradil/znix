@@ -140,6 +140,9 @@ in
       ExecStart = "${pkgs.anyrun}/bin/anyrun daemon";
       Restart = "on-failure";
       RestartSec = 5;
+      # Apps launched from anyrun are the daemon's children in this cgroup;
+      # restarting the daemon (e.g. on home-manager switch) must not kill them.
+      KillMode = "process";
     };
     Install.WantedBy = [ "hyprland-session.target" ];
   };
