@@ -5,7 +5,7 @@
 # ==============================================================================
 #
 # This script manages monitor layouts (single, external-only, extended, mirror).
-# It can be used manually via CLI (using --pick to select with anyrun) or
+# It can be used manually via CLI (using --pick to select with fuzzel) or
 # triggered automatically by `monitor-switch-daemon.sh` when monitor connection
 # events occur.
 #
@@ -269,8 +269,7 @@ elif [[ "${1:-}" == "--pick" || $# -eq 0 ]]; then
     fi
   done
 
-  chosen=$(printf '%s\n' "${options[@]}" | anyrun-pick)
-  [[ -z $chosen ]] && exit 0
+  chosen=$(printf '%s\n' "${options[@]}" | fuzzel --dmenu --prompt "Monitors: ") || exit 0
   chosen=${chosen#"$active_marker"}
   apply_preset "$chosen"
   save_state "$chosen" "manual"

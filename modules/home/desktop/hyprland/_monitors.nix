@@ -1,12 +1,11 @@
 { lib, pkgs, ... }:
 let
   hl = import ./_lua.nix { inherit lib; };
-  anyrun-pick = import ./_anyrun-pick.nix { inherit pkgs; };
 
   monitor-switch = pkgs.writeShellApplication {
     name = "monitor-switch";
     runtimeInputs = [
-      anyrun-pick
+      pkgs.fuzzel
       pkgs.hyprland
       pkgs.jq
       pkgs.libnotify

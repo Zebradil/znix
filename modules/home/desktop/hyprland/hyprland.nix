@@ -70,7 +70,7 @@
         binds ++ lib.concatMap toCyrillic binds;
       hl = import ./_lua.nix { inherit lib; };
       inherit (hl) bind bindExec bindOpts;
-      menu = "hypr-exec anyrun";
+      menu = "hypr-exec fuzzel";
       terminal = "kitty";
       setLayout = layout: "function() hl.config({ general = { layout = \"${layout}\" } }) end";
       repeatLocked = bindOpts {
@@ -82,7 +82,7 @@
       imports = [
         ./_appearance.nix
         ./_input.nix
-        ./_anyrun.nix
+        ./_launcher.nix
         ./_ashell.nix
         ./_hyprlock.nix
         ./_hypridle.nix
@@ -95,13 +95,17 @@
       home.packages = with pkgs; [
         pavucontrol
         playerctl
-        # Wrapper for hyprland exec bindings: captures stderr, appends failures
-        # to a persistent session log, and pops a notification.
+        # Wrapper for hyprland exec bindings: runs the command in its own
+        # systemd scope (app2unit), captures stderr, appends failures to a
+        # persistent session log, and pops a notification.
         # Log: $XDG_STATE_HOME/hyprland/hypr-exec.log  (default ~/.local/state/...)
         # Usage: hypr-exec <command> [args...]
         (writeShellApplication {
           name = "hypr-exec";
-          runtimeInputs = [ libnotify ];
+          runtimeInputs = [
+            app2unit
+            libnotify
+          ];
           text = ''
             log_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/hyprland"
             log_file="$log_dir/hypr-exec.log"
@@ -109,7 +113,7 @@
 
             tmpfile=$(mktemp)
             exit_code=0
-            SHLVL=0 "$@" 2>"$tmpfile" || exit_code=$?
+            SHLVL=0 app2unit -- "$@" 2>"$tmpfile" || exit_code=$?
 
             if [ "$exit_code" -ne 0 ]; then
               {
@@ -162,16 +166,17 @@
             (bind "SUPER + SHIFT + F" "hl.dsp.window.float({ action = \"toggle\" })")
             (bindExec "SUPER + SHIFT + CTRL + L" "hypr-exec loginctl lock-session")
 
+            (bindExec "SUPER + Return" "hypr-exec ${terminal}")
             (bindExec "SUPER + E" "hypr-exec ${terminal} -e yazi")
 
             # Focus movement
-            (bind "SUPER + l" "hl.dsp.focus({ direction = \"left\" })")
-            (bind "SUPER + h" "hl.dsp.focus({ direction = \"right\" })")
+            (bind "SUPER + h" "hl.dsp.focus({ direction = \"left\" })")
+            (bind "SUPER + l" "hl.dsp.focus({ direction = \"right\" })")
             (bind "SUPER + k" "hl.dsp.focus({ direction = \"up\" })")
             (bind "SUPER + j" "hl.dsp.focus({ direction = \"down\" })")
             # Window movement
-            (bind "SUPER + SHIFT + l" "hl.dsp.window.move({ direction = \"left\" })")
-            (bind "SUPER + SHIFT + h" "hl.dsp.window.move({ direction = \"right\" })")
+            (bind "SUPER + SHIFT + h" "hl.dsp.window.move({ direction = \"left\" })")
+            (bind "SUPER + SHIFT + l" "hl.dsp.window.move({ direction = \"right\" })")
             (bind "SUPER + SHIFT + k" "hl.dsp.window.move({ direction = \"up\" })")
             (bind "SUPER + SHIFT + j" "hl.dsp.window.move({ direction = \"down\" })")
           ]
