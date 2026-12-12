@@ -22,7 +22,7 @@ let
         exit 1
       fi
 
-      wallpaper="$1"
+      wallpaper=$(realpath "$1")
       wallpaper_dir="${wallpaperDir}"
       current_wallpaper="${currentWallpaper}"
 
@@ -35,9 +35,8 @@ let
       ln -sfn "$wallpaper" "$current_wallpaper"
 
       if [ -n "''${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -n "''${XDG_RUNTIME_DIR:-}" ]; then
-        hyprctl hyprpaper unload all >/dev/null
-        hyprctl hyprpaper preload "$current_wallpaper" >/dev/null
-        hyprctl hyprpaper wallpaper ",$current_wallpaper" >/dev/null
+        # The real path, not the symlink: hyprpaper would keep the cached image.
+        hyprctl hyprpaper wallpaper ",$wallpaper" >/dev/null
       fi
 
       notify-send "Wallpaper updated" "$wallpaper"
@@ -62,7 +61,6 @@ in
   services.hyprpaper = {
     enable = true;
     settings = {
-      preload = [ currentWallpaper ];
       splash = false;
       wallpaper = [
         {
