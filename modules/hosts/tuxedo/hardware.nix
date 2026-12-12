@@ -17,6 +17,13 @@
         # tuxedo-rs.enable = true;
         # tuxedo-rs.tailor-gui.enable = true;
         tuxedo-drivers.enable = true;
+
+        # Load amdgpu in initrd alongside thunderbolt. Otherwise thunderbolt
+        # discovers a dock attached at boot before amdgpu's DP IN adapters are
+        # ready, tears down the firmware DP tunnel and fails to allocate a new
+        # one ("failed to allocate DP resource"), so external displays stay
+        # dark until the dock is replugged.
+        amdgpu.initrd.enable = true;
       };
 
       boot = {
