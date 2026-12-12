@@ -1,3 +1,4 @@
+{ pkgs, ... }:
 let
   # A non-table argument to hl.dsp.dpms silently means "toggle".
   dpms = action: "hyprctl dispatch 'hl.dsp.dpms({ action = \"${action}\" })'";
@@ -7,7 +8,9 @@ in
     enable = true;
     settings = {
       general = {
-        lock_cmd = "pidof hyprlock || hyprlock";
+        # Own scope: restarting hypridle must not kill a live lock screen,
+        # which would leave Hyprland's "lockdead" screen behind.
+        lock_cmd = "pidof hyprlock || ${pkgs.app2unit}/bin/app2unit -- hyprlock --grace 5";
         before_sleep_cmd = "loginctl lock-session";
         after_sleep_cmd = dpms "on";
       };
