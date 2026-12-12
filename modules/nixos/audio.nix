@@ -8,8 +8,9 @@ _: {
 
       # Constrain the Samson G-Track Pro (USB 17a0:0241) to USB Audio
       # altsetting 1 only. Its altsetting 2 (88.2/96 kHz, 388 bytes per
-      # microframe) exceeds the xHCI scheduler bandwidth budget on the
-      # WD19TB dock — the kernel rejects every set_alt(2) with
+      # microframe) exceeds the xHCI scheduler bandwidth budget in full
+      # duplex behind a dock hub (both the Dell WD19TB and the Lenovo
+      # Thunderbolt 5 Smart Dock) — the kernel rejects set_alt(2) with
       # "Not enough bandwidth for altsetting 2", and ACP profile
       # negotiation then fails entirely, leaving the card with zero
       # usable Sources/Sinks.
