@@ -21,17 +21,15 @@ in
           on-resume = "brightnessctl -r";
         }
         {
-          timeout = 330; # 5.5 min: lock
-          on-timeout = "loginctl lock-session";
-        }
-        {
           timeout = 600; # 10 min: display off
           on-timeout = dpms "off";
           on-resume = dpms "on";
         }
         {
-          timeout = 3600; # 60 min: suspend
-          on-timeout = "systemctl suspend";
+          # 60 min: suspend on battery only; before_sleep_cmd locks first.
+          # Fires once per idle period: unplugging AC while idle won't trigger it.
+          timeout = 3600;
+          on-timeout = "${pkgs.systemd}/bin/systemd-ac-power || systemctl suspend";
         }
       ];
     };

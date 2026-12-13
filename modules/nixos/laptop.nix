@@ -26,7 +26,7 @@ _: {
           hardware.bolt.enable = true;
           logind.settings.Login = {
             HandleLidSwitch = "suspend";
-            HandleLidSwitchExternalPower = "lock";
+            HandleLidSwitchExternalPower = "ignore";
             HandlePowerKey = "suspend";
             HandlePowerKeyLongPress = "poweroff";
           };
