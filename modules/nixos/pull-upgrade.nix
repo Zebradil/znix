@@ -26,7 +26,7 @@ _: {
       attr = "checks.x86_64-linux.${host}-build";
       # The LAN box answers first: it has new generations before they reach
       # R2. Away from home its name does not resolve, so R2 answers.
-      urls = map (base: "${base}/latest/znix/main/${attr}.json") [
+      urls = map (base: "${base}/latest/github.com/zebradil/znix/-/main/${attr}.json") [
         "https://kasha.lan.zebradil.dev"
         "https://znix.zebradil.dev"
       ];

@@ -24,7 +24,7 @@ _: {
             # Exports precede the readFile body; the body's shebang line is
             # then just a comment.
             text = ''
-              export KASHA_FLAKE=znix
+              export KASHA_FLAKE=github.com/zebradil/znix
               export KASHA_BIN=${config.packages.kasha}/bin/kasha
             ''
             + builtins.readFile ./scripts/cache-push-local.sh;
