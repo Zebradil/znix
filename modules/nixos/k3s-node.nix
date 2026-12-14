@@ -135,6 +135,28 @@ _: {
         services.openiscsi = {
           enable = true;
           name = "iqn.2005-03.org.open-iscsi:${config.networking.hostName}";
+          # How long I/O waits for a lost session to return before it fails up
+          # to the filesystem. At the default (120s) a NAS reboot outlasts it,
+          # btrfs on the LUN aborts its transaction and stays forced read-only
+          # until a node-level remount. Waiting longer turns a NAS reboot into a
+          # stall that resumes on its own. Applies to node records created after
+          # the change, i.e. to a volume's next login.
+          extraConfig = "node.session.timeo.replacement_timeout = 600";
+        };
+
+        # Piraeus (LINSTOR + DRBD) replicates volumes across the nodes' local
+        # disks. NixOS ships the module, so the satellite's module-loader init
+        # container, which compiles DRBD against distro kernel headers, is
+        # removed in myks-homelab and the host loads it instead. LINSTOR manages
+        # DRBD through drbdsetup and refuses a module that would call out to a
+        # usermode helper.
+        boot = {
+          extraModulePackages = [ config.boot.kernelPackages.drbd ];
+          kernelModules = [
+            "drbd"
+            "drbd_transport_tcp"
+          ];
+          extraModprobeConfig = "options drbd usermode_helper=disabled";
         };
 
         # nixpkgs enables both iscsid.service and iscsid.socket but orders
@@ -173,6 +195,17 @@ _: {
             # vmagent scrapes it from another node.
             9820
             9821
+            # Piraeus satellites run on the host network: the LINSTOR controller
+            # reaches them on 3366, and drbd-reactor serves DRBD metrics on 9942.
+            3366
+            9942
+          ];
+          # DRBD replication, one port per resource from LINSTOR's default range.
+          allowedTCPPortRanges = [
+            {
+              from = 7000;
+              to = 7999;
+            }
           ];
           allowedUDPPorts = [ 8472 ];
           trustedInterfaces = [

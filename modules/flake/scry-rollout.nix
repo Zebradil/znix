@@ -38,6 +38,47 @@ in
             ${kubectl} drain "$SCRY_HOST" --ignore-daemonsets --delete-emptydir-data --timeout=15m
           '';
         };
+        # Piraeus keeps two replicas per volume, so a node may go down only
+        # while every other node holds an up-to-date copy. Each satellite
+        # reports its local disks and its connections; a node that is down
+        # shows as a missing connection on its peers. A failed exec or query
+        # fails the hook rather than reading as in sync. Passes when Piraeus is
+        # not installed.
+        drbdSynced = pkgs.writeShellApplication {
+          name = "drbd-synced";
+          runtimeInputs = [
+            pkgs.kubectl
+            pkgs.jq
+          ];
+          text = ''
+            [[ $SCRY_REBOOT == 1 ]] || exit 0
+            ns=piraeus
+            # Below scry's 30-minute hook timeout, so the hook can say why.
+            deadline=$((SECONDS + 1500))
+            while :; do
+              pods=$(${kubectl} -n "$ns" get pods -l app.kubernetes.io/component=linstor-satellite -o name)
+              [[ -n $pods ]] || exit 0
+              unsynced=""
+              for pod in $pods; do
+                out=$(${kubectl} -n "$ns" exec "$pod" -c linstor-satellite -- drbdsetup status --json | jq -r --arg pod "''${pod#pod/}" '
+                  .[] | .name as $r
+                  | (.devices[] | select(."disk-state" != "UpToDate" and ."disk-state" != "Diskless")
+                      | "\($pod) \($r): disk \(."disk-state")"),
+                    (.connections[] | select(."connection-state" != "Connected")
+                      | "\($pod) \($r): peer \(.name) \(."connection-state")")
+                ')
+                [[ -z $out ]] || unsynced+="$out"$'\n'
+              done
+              [[ -n $unsynced ]] || exit 0
+              if ((SECONDS > deadline)); then
+                printf 'DRBD not in sync, not rebooting %s:\n%s' "$SCRY_HOST" "$unsynced" >&2
+                exit 1
+              fi
+              printf 'waiting for DRBD sync:\n%s' "$unsynced"
+              sleep 30
+            done
+          '';
+        };
         ready = pkgs.writeShellApplication {
           name = "k3s-ready";
           runtimeInputs = [
@@ -136,7 +177,10 @@ in
           members = k3sNodes;
           criticalUnits = [ "k3s.service" ];
           hooks = {
-            pre = [ (lib.getExe drain) ];
+            pre = [
+              (lib.getExe drbdSynced)
+              (lib.getExe drain)
+            ];
             # DNS after every node, once it is Ready and uncordoned: a failed
             # probe fails the host without leaving it cordoned.
             post = [
