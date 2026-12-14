@@ -95,6 +95,7 @@ let
             remoteControlAtStartup = true;
             tui = "fullscreen";
             verbose = false;
+            worktree.bgIsolation = "none";
           };
           description = ''
             settings.json defaults merged under every profile's settings.
