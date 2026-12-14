@@ -70,6 +70,8 @@ in
     Unit = {
       Description = "Auto-switch display preset on monitor plug/unplug";
       After = [ "hyprland-session.target" ];
+      # Restart with the session so the daemon picks up the new HYPRLAND_INSTANCE_SIGNATURE.
+      PartOf = [ "hyprland-session.target" ];
     };
     Service = {
       ExecStart = "${monitor-switch-daemon}/bin/monitor-switch-daemon";

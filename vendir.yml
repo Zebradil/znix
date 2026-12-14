@@ -34,7 +34,7 @@ directories:
       - path: .
         git:
           url: https://github.com/DietrichGebert/ponytail
-          ref: v5.3.3
+          ref: v5.4.0
         includePaths: [ hooks/**, skills/**, commands/**, .opencode/**, .cursor/** ]
         # Windows-only statusline and host hook-registration manifests are inert.
         excludePaths: [ hooks/*.ps1, hooks/claude-codex-hooks.json, hooks/copilot-hooks.json ]
@@ -46,7 +46,7 @@ directories:
       - path: .
         git:
           url: https://github.com/stablyai/orca
-          ref: v1.4.302
+          ref: v1.4.310
         includePaths:
           - skills/orca-cli/**
           - skills/computer-use/**

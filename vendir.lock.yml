@@ -10,18 +10,18 @@ directories:
   path: vendor/mattpocock-skills
 - contents:
   - git:
-      commitTitle: 'chore: release v5.3.3 (#1307)...'
-      sha: 7801d061243d7b753bad0e0b3c057cd250b11755
+      commitTitle: 'chore: release v5.4.0 (#1637)...'
+      sha: 4b36f09c2754e7663f93afe1ee8b79b684e59356
       tags:
-      - v5.3.3
+      - v5.4.0
     path: .
   path: vendor/ponytail
 - contents:
   - git:
-      commitTitle: 'release: v1.4.302'
-      sha: e83ff258fc5826a63feb2948c9f6f9b7800d029a
+      commitTitle: 'release: v1.4.310'
+      sha: 7c936cc5dd3f0223d0841aba906aa9f738243b04
       tags:
-      - v1.4.302
+      - v1.4.310
     path: .
   path: vendor/orca-skills
 - contents:
