@@ -13,6 +13,7 @@ _: {
     }:
     let
       cfg = config.znix.k3sNode;
+      iscsiReplacementTimeout = 600;
     in
     {
       options.znix.k3sNode = {
@@ -139,9 +140,33 @@ _: {
           # to the filesystem. At the default (120s) a NAS reboot outlasts it,
           # btrfs on the LUN aborts its transaction and stays forced read-only
           # until a node-level remount. Waiting longer turns a NAS reboot into a
-          # stall that resumes on its own. Applies to node records created after
-          # the change, i.e. to a volume's next login.
-          extraConfig = "node.session.timeo.replacement_timeout = 600";
+          # stall that resumes on its own. iscsid.conf seeds only new node
+          # records; iscsi-replacement-timeout below updates the rest.
+          extraConfig = "node.session.timeo.replacement_timeout = ${toString iscsiReplacementTimeout}";
+        };
+
+        # synology-csi rediscovers targets with `--op new`, which keeps saved
+        # node records and their old timeout across every relogin. Rewrite the
+        # records, and the live sessions' recovery_tmo, which is the same
+        # timeout as the kernel applies it.
+        systemd.services.iscsi-replacement-timeout = {
+          description = "Apply the iSCSI replacement timeout to saved records and live sessions";
+          after = [ "iscsid.service" ];
+          wants = [ "iscsid.service" ];
+          wantedBy = [ "multi-user.target" ];
+          path = [ config.services.openiscsi.package ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            # 21 (ISCSI_ERR_NO_OBJS_FOUND): no saved records yet.
+            iscsiadm -m node -o update -n node.session.timeo.replacement_timeout -v ${toString iscsiReplacementTimeout} || [[ $? == 21 ]]
+            shopt -s nullglob
+            for tmo in /sys/class/iscsi_session/session*/recovery_tmo; do
+              echo ${toString iscsiReplacementTimeout} > "$tmo"
+            done
+          '';
         };
 
         # Piraeus (LINSTOR + DRBD) replicates volumes across the nodes' local

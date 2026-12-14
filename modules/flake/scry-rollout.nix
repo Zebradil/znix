@@ -38,45 +38,81 @@ in
             ${kubectl} drain "$SCRY_HOST" --ignore-daemonsets --delete-emptydir-data --timeout=15m
           '';
         };
-        # Piraeus keeps two replicas per volume, so a node may go down only
-        # while every other node holds an up-to-date copy. Each satellite
-        # reports its local disks and its connections; a node that is down
-        # shows as a missing connection on its peers. A failed exec or query
-        # fails the hook rather than reading as in sync. Passes when Piraeus is
-        # not installed.
+        # Piraeus keeps every volume on two diskful nodes (storage class
+        # piraeus-r2-v1), plus a diskless tiebreaker on a third node for
+        # quorum. A node may go down only while each volume has two UpToDate
+        # replicas, so the copy that stays up is current. A disk that failed
+        # turns Diskless while its connections stay Connected, so the check
+        # counts UpToDate replicas instead of trusting connection states.
+        # Once Piraeus is installed (its CRD exists), a satellite without
+        # readable status fails the check. The whole check, kubectl calls
+        # included, ends within 25 minutes, below scry's 30-minute hook
+        # timeout, so the hook can say why it failed.
         drbdSynced = pkgs.writeShellApplication {
           name = "drbd-synced";
           runtimeInputs = [
+            pkgs.coreutils
             pkgs.kubectl
             pkgs.jq
           ];
           text = ''
             [[ $SCRY_REBOOT == 1 ]] || exit 0
             ns=piraeus
-            # Below scry's 30-minute hook timeout, so the hook can say why.
             deadline=$((SECONDS + 1500))
-            while :; do
-              pods=$(${kubectl} -n "$ns" get pods -l app.kubernetes.io/component=linstor-satellite -o name)
-              [[ -n $pods ]] || exit 0
-              unsynced=""
-              for pod in $pods; do
-                out=$(${kubectl} -n "$ns" exec "$pod" -c linstor-satellite -- drbdsetup status --json | jq -r --arg pod "''${pod#pod/}" '
-                  .[] | .name as $r
-                  | (.devices[] | select(."disk-state" != "UpToDate" and ."disk-state" != "Diskless")
-                      | "\($pod) \($r): disk \(."disk-state")"),
-                    (.connections[] | select(."connection-state" != "Connected")
-                      | "\($pod) \($r): peer \(.name) \(."connection-state")")
-                ')
-                [[ -z $out ]] || unsynced+="$out"$'\n'
+            bounded() {
+              local left=$((deadline - SECONDS))
+              ((left > 0)) || return 124
+              timeout "$left" "$@"
+            }
+            # A failed API call fails the hook here instead of reading as
+            # "not installed".
+            if ! crds=$(bounded ${kubectl} get crd -o name); then
+              echo "cannot list CRDs to tell whether Piraeus is installed; not rebooting $SCRY_HOST" >&2
+              exit 1
+            fi
+            [[ $crds == *customresourcedefinition.apiextensions.k8s.io/linstorsatellites.piraeus.io* ]] || exit 0
+            unsynced="no satellite status read"$'\n'
+            while ((SECONDS < deadline)); do
+              problems=""
+              statuses=""
+              # One LinstorSatellite per node the operator manages.
+              nodes=$(bounded ${kubectl} get linstorsatellites.piraeus.io -o jsonpath='{.items[*].metadata.name}' || true)
+              [[ -n $nodes ]] || problems+="no LinstorSatellite objects"$'\n'
+              for node in $nodes; do
+                pod=$(bounded ${kubectl} -n "$ns" get pods -l app.kubernetes.io/component=linstor-satellite \
+                  --field-selector "spec.nodeName=$node,status.phase=Running" -o name || true)
+                if [[ -z $pod ]]; then
+                  problems+="$node: no running satellite"$'\n'
+                  continue
+                fi
+                status=$(bounded ${kubectl} -n "$ns" exec "$pod" -c linstor-satellite -- drbdsetup status --json || true)
+                if ! jq -e 'type == "array"' <<<"$status" >/dev/null 2>&1; then
+                  problems+="$node: no valid drbdsetup status"$'\n'
+                  continue
+                fi
+                statuses+=$(jq -c --arg node "$node" '{node: $node, status: .}' <<<"$status")$'\n'
               done
-              [[ -n $unsynced ]] || exit 0
-              if ((SECONDS > deadline)); then
-                printf 'DRBD not in sync, not rebooting %s:\n%s' "$SCRY_HOST" "$unsynced" >&2
-                exit 1
+              if [[ -n $statuses ]]; then
+                problems+=$(jq -rs '
+                  ([.[] | .node as $n | .status[] | .name as $r | .devices[]
+                     | {key: "\($r)/\(.volume)", uptodate: (."disk-state" == "UpToDate")}]
+                   | group_by(.key)[]
+                   | (map(select(.uptodate)) | length) as $c
+                   | select($c < 2)
+                   | "\(.[0].key): \($c) UpToDate replica(s)"),
+                  (.[] | .node as $n | .status[] | .name as $r | .connections[]
+                   | select(."connection-state" != "Connected")
+                   | "\($n) \($r): peer \(.name) \(."connection-state")")
+                ' <<<"$statuses")
               fi
-              printf 'waiting for DRBD sync:\n%s' "$unsynced"
-              sleep 30
+              [[ -n $problems ]] || exit 0
+              unsynced=$problems
+              printf 'waiting for DRBD sync:\n%s\n' "$unsynced"
+              left=$((deadline - SECONDS))
+              ((left > 0)) && sleep $((left < 30 ? left : 30))
             done
+            printf 'DRBD not confirmed in sync within 25m, not rebooting %s:\n%s\n' "$SCRY_HOST" "$unsynced" >&2
+            exit 1
           '';
         };
         ready = pkgs.writeShellApplication {
