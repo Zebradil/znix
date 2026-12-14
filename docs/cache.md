@@ -186,7 +186,7 @@ Actions workflows and composite actions. znix calls its two reusable workflows:
 
 x86_64-linux builds on the homelab runner in daddy's store. From `main` it pushes to the kasha box,
 which mirrors up to R2; from pull requests it publishes nothing. Hosted legs push straight to R2.
-nix-ci's `build` action follows every push with the `roots/znix/<gen>.json` generation manifest,
+nix-ci's `build` action follows every push with the `roots/github.com/zebradil/znix/<gen>.json` generation manifest,
 without which the nightly kasha GC sweep deletes the pushed NARs.
 
 ### CI credentials
