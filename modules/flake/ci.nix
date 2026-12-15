@@ -40,6 +40,27 @@
             bash ${../nixos/pull-upgrade-test.sh} ${config.systemd.services.pull-upgrade.serviceConfig.ExecStart}
             touch $out
           '';
+
+      drbd-synced-hook =
+        let
+          inherit (inputs.self.nixosConfigurations.junior) pkgs;
+          hook =
+            pkgs.lib.findFirst (pkgs.lib.hasSuffix "/bin/drbd-synced") (throw "drbd-synced hook not found")
+              inputs.self.scryRollout.x86_64-linux.groups.k3s.hooks.pre;
+        in
+        pkgs.runCommand "drbd-synced-hook-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
+          bash ${./drbd-synced-test.sh} ${hook}
+          touch $out
+        '';
+
+      iscsi-replacement-timeout-script =
+        let
+          inherit (inputs.self.nixosConfigurations.d1) config pkgs;
+        in
+        pkgs.runCommand "iscsi-replacement-timeout-test" { } ''
+          bash ${../nixos/iscsi-replacement-timeout-test.sh} ${config.systemd.services.iscsi-replacement-timeout.serviceConfig.ExecStart} 600
+          touch $out
+        '';
     }
     // builtins.listToAttrs (
       builtins.genList (

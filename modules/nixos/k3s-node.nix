@@ -1,4 +1,26 @@
-_: {
+{ config, lib, ... }:
+let
+  # Addresses traffic from the k3s nodes arrives from: each node's wired
+  # address, and its Wi-Fi fallback after a failover. Pod traffic to the LAN
+  # leaves masqueraded to one of them. Same derivation as daddy's buildkit
+  # clients; a flake.lib value would be forced by its attrsOf type, which
+  # evaluates every node's configuration inside this one and recurses.
+  k3sNodes = [
+    "junior"
+    "d1"
+    "d2"
+    "d3"
+  ];
+  fallback =
+    h:
+    let
+      dualNet = config.flake.nixosConfigurations.${h}.config.znix.dualNet or { };
+    in
+    lib.optional (dualNet.enable or false) (lib.head (lib.splitString "/" dualNet.fallbackAddress));
+  k3sNodeAddresses =
+    map (h: config.flake.lib.sshHosts.${h}.lan) k3sNodes ++ lib.concatMap fallback k3sNodes;
+in
+{
   # Shared plumbing for every k3s node in the homelab cluster (agents + the
   # `junior` server). Both roles are also workers, so they share the same
   # datastore token, Harbor pull credentials, iSCSI host wiring and worker
@@ -220,18 +242,17 @@ _: {
             # vmagent scrapes it from another node.
             9820
             9821
-            # Piraeus satellites run on the host network: the LINSTOR controller
-            # reaches them on 3366, and drbd-reactor serves DRBD metrics on 9942.
-            3366
-            9942
           ];
-          # DRBD replication, one port per resource from LINSTOR's default range.
-          allowedTCPPortRanges = [
-            {
-              from = 7000;
-              to = 7999;
-            }
-          ];
+          # Piraeus satellites run on the host network. Only cluster nodes may
+          # reach them: the LINSTOR controller on 3367 (TLS), vmagent on 9942
+          # (drbd-reactor metrics), and peers on 7000-7999 (DRBD replication,
+          # LINSTOR's default port range, unencrypted). Pod traffic leaves
+          # masqueraded to its node's address.
+          extraCommands = ''
+            for ip in ${toString k3sNodeAddresses}; do
+              iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports 3367,9942,7000:7999 -j nixos-fw-accept
+            done
+          '';
           allowedUDPPorts = [ 8472 ];
           trustedInterfaces = [
             "flannel.1"
