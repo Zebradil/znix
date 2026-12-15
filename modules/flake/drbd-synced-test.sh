@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Runs the built drbd-synced rollout hook against a stubbed kubectl and sleep.
-# Usage: <this> <hook>
+# Runs the built drbd-synced rollout hooks (before and after the drain) against
+# a stubbed kubectl and sleep.
+# Usage: <this> <hook> <after-drain-hook>
 # The stubbed cluster: Piraeus installed, satellites on d1, d2 and junior, one
 # LINSTOR PV `pvc-1`. Each test edits files under $R to break one thing.
 # Conditions are single-quoted on purpose: check() evals them after each run,
@@ -8,6 +9,7 @@
 # shellcheck disable=SC2016,SC2034
 set -uo pipefail
 src=$1
+after=$2
 REAL_SLEEP=$(command -v sleep)
 export REAL_SLEEP
 fails=0
@@ -17,12 +19,12 @@ report() { # disk-state [connection-state]
   printf '[{"name":"pvc-1","devices":[{"volume":0,"disk-state":"%s"}],"connections":[{"name":"peer","connection-state":"%s"}]}]\n' "$1" "${2:-Connected}"
 }
 
-setup() {
+setup() { # [hook]
   R=$(mktemp -d)
   mkdir -p "$R/bin"
   # The hook's own PATH would put the real kubectl first; the deadline shrinks
   # so failing cases end in seconds (DL, default 2).
-  sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-2}/' "$src" >"$R/run.sh"
+  sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-2}/' "${1:-$src}" >"$R/run.sh"
   cat >"$R/bin/kubectl" <<EOF
 #!$BASH
 a="\$*"
@@ -43,6 +45,7 @@ case "\$a" in
     cat "\$R/status-\$n"
     [[ -f \$R/exec-hang-\$n ]] && "\$REAL_SLEEP" 30
     exit "\$(cat "\$R/exec-rc-\$n" 2>/dev/null || echo 0)" ;;
+  *" uncordon "*) echo "uncordon \${a##* }" >>"\$R/log" ;;
   *) echo "unexpected kubectl \$a" >&2; exit 2 ;;
 esac
 EOF
@@ -111,5 +114,17 @@ check "slow API stops at the deadline" '[[ $rc != 0 ]] && ((took < 4))'
 
 setup; report Inconsistent >"$R/status-d2"; run DL=3
 check "waits between rounds" '[[ $rc != 0 ]] && grep -q "^sleep" "$R/log"'
+
+setup; report Diskless >"$R/status-d2"; run
+check "check before the drain leaves the cordon to scry" '[[ $rc != 0 ]] && ! grep -q "^uncordon" "$R/log"'
+
+setup "$after"; run
+check "recheck after the drain passes without uncordoning" '[[ $rc == 0 ]] && ! grep -q "^uncordon" "$R/log"'
+
+setup "$after"; report Diskless >"$R/status-d2"; run
+check "failed recheck after the drain uncordons the node" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
+
+setup "$after"; touch "$R/crd-fails"; run
+check "API failure after the drain uncordons the node" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
 
 exit $fails

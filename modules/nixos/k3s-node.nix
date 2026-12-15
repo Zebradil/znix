@@ -246,11 +246,22 @@ in
           # Piraeus satellites run on the host network. Only cluster nodes may
           # reach them: the LINSTOR controller on 3367 (TLS), vmagent on 9942
           # (drbd-reactor metrics), and peers on 7000-7999 (DRBD replication,
-          # LINSTOR's default port range, unencrypted). Pod traffic leaves
-          # masqueraded to its node's address.
+          # LINSTOR's default port range, unencrypted). Pod traffic to another
+          # node leaves masqueraded to its node's address.
+          #
+          # Pods on this node arrive through the trusted cni0, which accepts
+          # everything before these rules, and the controller and vmagent need
+          # that path to this node's satellite. Pods therefore can still reach
+          # 3367, where the satellite trusts only LINSTOR's internal CA, and
+          # 9942, which serves read-only metrics. No pod needs DRBD, so its
+          # ports refuse the pod interfaces, inserted ahead of the trusted
+          # accepts.
           extraCommands = ''
             for ip in ${toString k3sNodeAddresses}; do
               iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports 3367,9942,7000:7999 -j nixos-fw-accept
+            done
+            for iface in cni0 flannel.1; do
+              iptables -I nixos-fw -i "$iface" -p tcp --dport 7000:7999 -j nixos-fw-refuse
             done
           '';
           allowedUDPPorts = [ 8472 ];

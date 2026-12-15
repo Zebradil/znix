@@ -45,11 +45,12 @@
         let
           inherit (inputs.self.nixosConfigurations.junior) pkgs;
           hook =
-            pkgs.lib.findFirst (pkgs.lib.hasSuffix "/bin/drbd-synced") (throw "drbd-synced hook not found")
+            name:
+            pkgs.lib.findFirst (pkgs.lib.hasSuffix "/bin/${name}") (throw "${name} hook not found")
               inputs.self.scryRollout.x86_64-linux.groups.k3s.hooks.pre;
         in
         pkgs.runCommand "drbd-synced-hook-test" { nativeBuildInputs = [ pkgs.jq ]; } ''
-          bash ${./drbd-synced-test.sh} ${hook}
+          bash ${./drbd-synced-test.sh} ${hook "drbd-synced"} ${hook "drbd-synced-after-drain"}
           touch $out
         '';
 
