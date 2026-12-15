@@ -10,6 +10,7 @@
       url = "github:Zebradil/gke-kubeconfiger";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    llm-agents.url = "github:numtide/llm-agents.nix";
     pr-autopilot = {
       url = "github:Zebradil/pr-autopilot";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -39,6 +40,16 @@
     inputs.tree-sitter-queries.overlays.default
     inputs.tree-sitter-test_highlights.overlays.default
     inputs.tree-sitter-ytt_annotation.overlays.default
+    (
+      final: _prev:
+      let
+        agents = inputs.llm-agents.packages.${final.stdenv.hostPlatform.system};
+      in
+      {
+        inherit (agents) claude-code codex opencode;
+        cursor-cli = agents.cursor-agent;
+      }
+    )
     (final: _prev: {
       inherit (inputs.gke-kubeconfiger.packages.${final.stdenv.hostPlatform.system}) gke-kubeconfiger;
       inherit (inputs.pr-autopilot.packages.${final.stdenv.hostPlatform.system}) pr-autopilot;

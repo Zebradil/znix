@@ -39,6 +39,7 @@
     impermanence.url = "github:nix-community/impermanence";
     import-tree.url = "github:denful/import-tree";
     kasha.url = "github:Zebradil/kasha";
+    llm-agents.url = "github:numtide/llm-agents.nix";
     microvm = {
       url = "github:microvm-nix/microvm.nix";
       inputs.nixpkgs.follows = "nixpkgs";
