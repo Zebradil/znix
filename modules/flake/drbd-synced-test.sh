@@ -24,7 +24,7 @@ setup() {
   # so failing cases end in seconds (DL, default 2).
   sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-2}/' "$src" >"$R/run.sh"
   cat >"$R/bin/kubectl" <<EOF
-#!/usr/bin/env bash
+#!$BASH
 a="\$*"
 R=$R
 [[ -f \$R/slow ]] && "\$REAL_SLEEP" "\$(<"\$R/slow")"
@@ -46,7 +46,7 @@ case "\$a" in
   *) echo "unexpected kubectl \$a" >&2; exit 2 ;;
 esac
 EOF
-  printf '#!/usr/bin/env bash\necho "sleep $*" >>%s/log\n' "$R" >"$R/bin/sleep"
+  printf '#!%s\necho "sleep $*" >>%s/log\n' "$BASH" "$R" >"$R/bin/sleep"
   chmod +x "$R/bin/kubectl" "$R/bin/sleep"
   : >"$R/log"
   echo '{"items":[{"spec":{"csi":{"driver":"linstor.csi.linbit.com","volumeHandle":"pvc-1"}}},{"spec":{"csi":{"driver":"csi.san.synology.com","volumeHandle":"lun"}}}]}' >"$R/pvs"

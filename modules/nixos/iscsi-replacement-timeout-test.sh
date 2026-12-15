@@ -15,7 +15,7 @@ setup() {
   mkdir -p "$R/bin" "$R/sys"
   sed "s#/sys/class/iscsi_session#$R/sys#g" "$src" >"$R/run.sh"
   cat >"$R/bin/iscsiadm" <<EOF
-#!/usr/bin/env bash
+#!$BASH
 echo "iscsiadm \$*" >>"$R/log"
 exit "\$(cat "$R/rc" 2>/dev/null || echo 0)"
 EOF
