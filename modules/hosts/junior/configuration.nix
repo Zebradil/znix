@@ -129,6 +129,10 @@
           "--disable-helm-controller"
           "--disable=traefik"
           "--disable=servicelb"
+          # The packaged addon marks local-path as a default StorageClass and
+          # cannot be told otherwise; myks-homelab runs local-path-provisioner
+          # itself (app local-path-storage), with piraeus-r2-v1 as the only default.
+          "--disable=local-storage"
           "--kube-controller-manager-arg=bind-address=${ip}"
           "--kube-scheduler-arg=bind-address=${ip}"
           # The control plane runs in the k3s process beside the pods on this
