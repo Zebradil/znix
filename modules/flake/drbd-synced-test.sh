@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the built drbd-synced rollout hooks (before and after the drain) against
-# a stubbed kubectl and sleep.
-# Usage: <this> <hook> <after-drain-hook>
+# Runs the built drbd-synced rollout hooks (the pre hook and the preReboot one)
+# and the drain hook against a stubbed kubectl and sleep.
+# Usage: <this> <hook> <pre-reboot-hook> <drain-hook>
 # The stubbed cluster: Piraeus installed, satellites on d1, d2 and junior, one
 # LINSTOR PV `pvc-1`. Each test edits files under $R to break one thing.
 # Conditions are single-quoted on purpose: check() evals them after each run,
@@ -9,7 +9,8 @@
 # shellcheck disable=SC2016,SC2034
 set -uo pipefail
 src=$1
-after=$2
+before_reboot=$2
+drain=$3
 REAL_SLEEP=$(command -v sleep)
 export REAL_SLEEP
 fails=0
@@ -22,9 +23,11 @@ report() { # disk-state [connection-state]
 setup() { # [hook]
   R=$(mktemp -d)
   mkdir -p "$R/bin"
-  # The hook's own PATH would put the real kubectl first; the deadline shrinks
-  # so failing cases end in seconds (DL, default 2).
-  sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-2}/' "${1:-$src}" >"$R/run.sh"
+  # The hook's own PATH would put the real kubectl first; the budget (DL,
+  # default 3), kill grace and cleanup reserve shrink so failing cases end in
+  # seconds.
+  sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-3}/' \
+    -e 's/^grace=5$/grace=1/' -e 's/end - 60/end - 3/' "${1:-$src}" >"$R/run.sh"
   cat >"$R/bin/kubectl" <<EOF
 #!$BASH
 a="\$*"
@@ -36,6 +39,10 @@ case "\$a" in
     echo customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io
     [[ -f \$R/no-piraeus ]] || echo customresourcedefinition.apiextensions.k8s.io/linstorsatellites.piraeus.io ;;
   *" get linstorsatellites"*) printf 'd1 d2 junior' ;;
+  *" get node "*"unschedulable"*) [[ ! -f \$R/cordoned ]] || printf true ;;
+  *" get node "*"annotations"*) [[ ! -f \$R/ours ]] || printf true ;;
+  *" annotate "*) echo "annotate \${a##* }" >>"\$R/log" ;;
+  *" drain "*) echo "drain" >>"\$R/log" ;;
   *" get pv "*) cat "\$R/pvs" ;;
   *" get pods "*)
     n=\${a##*spec.nodeName=}; n=\${n%%,*}
@@ -44,8 +51,11 @@ case "\$a" in
     p=\${a##*exec pod/sat-}; n=\${p%% *}
     cat "\$R/status-\$n"
     [[ -f \$R/exec-hang-\$n ]] && "\$REAL_SLEEP" 30
+    [[ -f \$R/exec-ignore-term-\$n ]] && { trap '' TERM; "\$REAL_SLEEP" 30; }
     exit "\$(cat "\$R/exec-rc-\$n" 2>/dev/null || echo 0)" ;;
-  *" uncordon "*) echo "uncordon \${a##* }" >>"\$R/log" ;;
+  *" uncordon "*)
+    [[ -f \$R/uncordon-ignores-term ]] && { trap '' TERM; "\$REAL_SLEEP" 30; }
+    echo "uncordon \${a##* }" >>"\$R/log" ;;
   *) echo "unexpected kubectl \$a" >&2; exit 2 ;;
 esac
 EOF
@@ -109,7 +119,10 @@ check "two satellite pods on a node fail" '[[ $rc != 0 ]] && grep -q "d2: expect
 setup; report UpToDate Connecting >"$R/status-d2"; run
 check "unconnected peer fails" '[[ $rc != 0 ]] && grep -q "d2 pvc-1: peer peer Connecting" "$R/out"'
 
-setup; echo 3 >"$R/slow"; run DL=1
+setup; touch "$R/exec-ignore-term-d2"; run
+check "a probe that ignores SIGTERM is killed by the deadline" '[[ $rc != 0 ]] && grep -q "d2: drbdsetup status failed" "$R/out" && ((took < 5))'
+
+setup; echo 3 >"$R/slow"; run DL=2
 check "slow API stops at the deadline" '[[ $rc != 0 ]] && ((took < 4))'
 
 setup; report Inconsistent >"$R/status-d2"; run DL=3
@@ -118,13 +131,28 @@ check "waits between rounds" '[[ $rc != 0 ]] && grep -q "^sleep" "$R/log"'
 setup; report Diskless >"$R/status-d2"; run
 check "check before the drain leaves the cordon to scry" '[[ $rc != 0 ]] && ! grep -q "^uncordon" "$R/log"'
 
-setup "$after"; run
-check "recheck after the drain passes without uncordoning" '[[ $rc == 0 ]] && ! grep -q "^uncordon" "$R/log"'
+setup "$before_reboot"; touch "$R/ours"; run DL=6
+check "recheck before the reboot passes without uncordoning" '[[ $rc == 0 ]] && ! grep -q "^uncordon" "$R/log"'
 
-setup "$after"; report Diskless >"$R/status-d2"; run
-check "failed recheck after the drain uncordons the node" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
+setup "$before_reboot"; touch "$R/ours"; report Diskless >"$R/status-d2"; run DL=6
+check "failed recheck lifts the rollout's cordon" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log" &&
+  grep -qx "annotate znix.zebradil.dev/rollout-cordon-" "$R/log"'
 
-setup "$after"; touch "$R/crd-fails"; run
-check "API failure after the drain uncordons the node" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
+setup "$before_reboot"; touch "$R/ours" "$R/crd-fails"; run DL=6
+check "API failure before the reboot lifts the rollout's cordon" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
+
+setup "$before_reboot"; report Diskless >"$R/status-d2"; run DL=6
+check "failed recheck keeps an operator's cordon" '[[ $rc != 0 ]] && ! grep -q "^uncordon" "$R/log"'
+
+setup "$before_reboot"; touch "$R/ours" "$R/uncordon-ignores-term"; report Diskless >"$R/status-d2"; run DL=6
+check "cleanup that ignores SIGTERM stays within the budget" '[[ $rc != 0 ]] && ((took <= 7))'
+
+setup "$drain"; run
+check "drain marks a cordon of its own" '[[ $rc == 0 ]] &&
+  [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon=true\ndrain'"'"' ]]'
+
+setup "$drain"; touch "$R/cordoned"; run
+check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] &&
+  [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon-\ndrain'"'"' ]]'
 
 exit $fails

@@ -14,6 +14,7 @@ setup() {
   R=$(mktemp -d)
   mkdir -p "$R/bin" "$R/sys"
   sed "s#/sys/class/iscsi_session#$R/sys#g" "$src" >"$R/run.sh"
+  chmod +x "$R/run.sh"
   cat >"$R/bin/iscsiadm" <<EOF
 #!$BASH
 echo "iscsiadm \$*" >>"$R/log"
@@ -28,8 +29,9 @@ session() { # name
   echo 120 >"$R/sys/$1/recovery_tmo"
 }
 
+# Through its shebang, which sets -e as the unit does.
 run() {
-  PATH="$R/bin:$PATH" bash "$R/run.sh" >"$R/out" 2>&1
+  PATH="$R/bin:$PATH" "$R/run.sh" >"$R/out" 2>&1
   rc=$?
 }
 
@@ -44,6 +46,17 @@ check "saved records and live sessions updated" '[[ $rc == 0 ]] &&
 
 setup; echo 21 >"$R/rc"; run
 check "no saved records and no sessions is fine" '[[ $rc == 0 ]]'
+
+# A session that logged out between the glob and the write: its link points
+# into a directory that no longer exists.
+setup; session session1; session session7; mkdir "$R/sys/session2"
+ln -s "$R/gone/recovery_tmo" "$R/sys/session2/recovery_tmo"; run
+check "a vanished session is skipped and later ones still updated" '[[ $rc == 0 ]] &&
+  [[ $(<"$R/sys/session1/recovery_tmo") == "$want" && $(<"$R/sys/session7/recovery_tmo") == "$want" ]]'
+
+setup; session session1; mkdir -p "$R/sys/session3/recovery_tmo"; session session7; run
+check "a failed write fails the unit after updating the rest" '[[ $rc != 0 ]] &&
+  [[ $(<"$R/sys/session1/recovery_tmo") == "$want" && $(<"$R/sys/session7/recovery_tmo") == "$want" ]]'
 
 setup; echo 15 >"$R/rc"; session session1; run
 check "other iscsiadm failure fails the unit" '[[ $rc != 0 ]]'

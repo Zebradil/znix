@@ -4,20 +4,7 @@ let
   port = 1234;
   metricsPort = 9102;
   debugSocket = "/run/buildkit/debug.sock";
-  nodes = [
-    "junior"
-    "d1"
-    "d2"
-    "d3"
-  ];
-  # A node that fails over to Wi-Fi masquerades pod traffic to its fallback address.
-  fallback =
-    h:
-    let
-      dualNet = config.flake.nixosConfigurations.${h}.config.znix.dualNet or { };
-    in
-    lib.optional (dualNet.enable or false) (lib.head (lib.splitString "/" dualNet.fallbackAddress));
-  clients = map (h: sshHosts.${h}.lan) nodes ++ lib.concatMap fallback nodes;
+  clients = (import ../../flake/_k3s-nodes.nix { inherit config lib; }).addresses;
 in
 {
   # Rootless BuildKit for the homelab CI runner pods (buildx `remote` driver).

@@ -5,16 +5,7 @@
   ...
 }:
 let
-  # Server first: an agent must never run a newer k3s than the server. d1 last:
-  # it is the LAN resolver, and a failed host stops the group, so a bad
-  # generation shows on d3 and d2 before it can take DNS down
-  # (docs/adr/0009-scry-apply-rollouts.md).
-  k3sNodes = [
-    "junior"
-    "d3"
-    "d2"
-    "d1"
-  ];
+  k3sNodes = (import ./_k3s-nodes.nix { inherit config lib; }).nodes;
 in
 {
   # Rollout policy for `scry --apply` (scry spec 15.5): what `colmena apply`
@@ -29,12 +20,35 @@ in
       { pkgs, ... }:
       let
         kubectl = "kubectl --context homelab-lan --server https://${config.flake.lib.sshHosts.junior.lan}:6443 --tls-server-name k8s.junior.lan.zebradil.dev";
+        # Set on a node whose cordon the rollout added, so lifting it after the
+        # reboot, or after a refused one, leaves an operator's cordon in place.
+        cordonMark = "znix.zebradil.dev/rollout-cordon";
+        # `run` prefixes each kubectl call, such as a deadline wrapper. The
+        # uncordon comes first: a mark left behind is replaced by the next
+        # drain, a cordon without its mark would stay.
+        uncordonIfOurs = run: ''
+          uncordon_if_ours() {
+            local ours
+            ours=$(${run} ${kubectl} get node "$SCRY_HOST" -o jsonpath='{.metadata.annotations.${
+              lib.replaceStrings [ "." ] [ "\\." ] cordonMark
+            }}') || return
+            [[ $ours == true ]] || return 0
+            ${run} ${kubectl} uncordon "$SCRY_HOST" || return
+            ${run} ${kubectl} annotate node "$SCRY_HOST" ${cordonMark}-
+          }
+        '';
         # A switch restarts k3s without stopping pods; only a reboot is drained.
         drain = pkgs.writeShellApplication {
           name = "k3s-drain";
           runtimeInputs = [ pkgs.kubectl ];
           text = ''
             [[ $SCRY_REBOOT == 1 ]] || exit 0
+            unschedulable=$(${kubectl} get node "$SCRY_HOST" -o jsonpath='{.spec.unschedulable}')
+            if [[ $unschedulable == true ]]; then
+              ${kubectl} annotate node "$SCRY_HOST" ${cordonMark}-
+            else
+              ${kubectl} annotate --overwrite node "$SCRY_HOST" ${cordonMark}=true
+            fi
             ${kubectl} drain "$SCRY_HOST" --ignore-daemonsets --delete-emptydir-data --timeout=15m
           '';
         };
@@ -49,15 +63,17 @@ in
         # volume no satellite reports counts as zero replicas.
         # Once Piraeus is installed (its CRD exists), every satellite must
         # answer with exactly one status document, and any failed call counts
-        # as out of sync. The whole check, kubectl calls included, ends within
-        # 25 minutes, below scry's 30-minute hook timeout, so the hook can say
-        # why it failed.
-        # It runs twice: before the drain, and again right before the reboot,
-        # since a surviving replica can fail during the drain (up to 15
-        # minutes). The second run uncordons the node when it fails, so a
-        # refused reboot leaves no cordoned node behind.
+        # as out of sync. The whole hook, kubectl calls and cleanup included,
+        # ends within 25 minutes, below scry's 30-minute hook timeout, so the
+        # hook can say why it failed.
+        # It runs twice: before the drain, and as a preReboot hook after the
+        # drain (up to 15 minutes) and the boot activation (up to 10), since a
+        # surviving replica can fail meanwhile. The second run lifts the
+        # rollout's cordon when it fails, so a refused reboot leaves no node
+        # cordoned that was not cordoned before; it keeps a minute of its
+        # budget for that.
         mkDrbdSynced =
-          name: uncordonOnFailure:
+          name: restoreCordon:
           pkgs.writeShellApplication {
             inherit name;
             runtimeInputs = [
@@ -67,24 +83,30 @@ in
             ];
             text = ''
               [[ $SCRY_REBOOT == 1 ]] || exit 0
-              ${lib.optionalString uncordonOnFailure ''
+              end=$((SECONDS + 1500))
+              # SIGKILL for a call that ignores SIGTERM, this many seconds later.
+              grace=5
+              deadline=$((end - ${if restoreCordon then "60" else "0"}))
+              bounded() {
+                local left=$((deadline - grace - SECONDS))
+                ((left > 0)) || return 124
+                timeout -k "$grace" "$left" "$@"
+              }
+              ${lib.optionalString restoreCordon ''
                 # shellcheck disable=SC2329 # invoked by the EXIT trap
-                uncordon_on_failure() {
+                ${uncordonIfOurs "bounded"}
+                # shellcheck disable=SC2329 # invoked by the EXIT trap
+                restore_cordon_on_failure() {
                   local rc=$?
                   if ((rc != 0)); then
-                    timeout 60 ${kubectl} uncordon "$SCRY_HOST" || echo "could not uncordon $SCRY_HOST" >&2
+                    deadline=$end
+                    uncordon_if_ours || echo "could not lift the rollout's cordon on $SCRY_HOST" >&2
                   fi
                   exit "$rc"
                 }
-                trap uncordon_on_failure EXIT
+                trap restore_cordon_on_failure EXIT
               ''}
               ns=piraeus
-              deadline=$((SECONDS + 1500))
-              bounded() {
-                local left=$((deadline - SECONDS))
-                ((left > 0)) || return 124
-                timeout "$left" "$@"
-              }
               # A failed API call fails the hook here instead of reading as
               # "not installed".
               if ! crds=$(bounded ${kubectl} get crd -o name); then
@@ -175,8 +197,9 @@ in
             fi
             # Agents start only once the server is Ready (ADR 0008, #249).
             ${kubectl} wait --for=condition=Ready "node/$SCRY_HOST" --timeout=10m
+            ${uncordonIfOurs ""}
             if [[ $SCRY_REBOOT == 1 ]]; then
-              ${kubectl} uncordon "$SCRY_HOST"
+              uncordon_if_ours
             fi
           '';
         };
@@ -253,8 +276,8 @@ in
             pre = [
               (lib.getExe (mkDrbdSynced "drbd-synced" false))
               (lib.getExe drain)
-              (lib.getExe (mkDrbdSynced "drbd-synced-after-drain" true))
             ];
+            preReboot = [ (lib.getExe (mkDrbdSynced "drbd-synced-before-reboot" true)) ];
             # DNS after every node, once it is Ready and uncordoned: a failed
             # probe fails the host without leaving it cordoned.
             post = [

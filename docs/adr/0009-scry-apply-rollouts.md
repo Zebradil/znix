@@ -13,8 +13,10 @@ place two drivers could take nodes down at once.
 ## Decision
 
 - **Rollouts go through `scry colmena --apply`.** The `k3s` group activates
-  `junior, d3, d2, d1`, one at a time: drain before a reboot, then wait for the
-  node's new boot ID and Ready, then uncordon. The hooks reach the API server
+  `junior, d3, d2, d1`, one at a time: drain before a reboot, check DRBD again
+  in a `preReboot` hook after the boot activation, then wait for the node's new
+  boot ID and Ready, then uncordon. Only a cordon the drain added is lifted, so
+  an operator's maintenance cordon stays. The hooks reach the API server
   at junior's address, not through DNS, so a broken resolver cannot leave a node
   cordoned.
 - **Server first, d1 last.** An agent must never run a newer k3s than the

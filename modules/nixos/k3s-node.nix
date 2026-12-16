@@ -1,24 +1,6 @@
 { config, lib, ... }:
 let
-  # Addresses traffic from the k3s nodes arrives from: each node's wired
-  # address, and its Wi-Fi fallback after a failover. Pod traffic to the LAN
-  # leaves masqueraded to one of them. Same derivation as daddy's buildkit
-  # clients; a flake.lib value would be forced by its attrsOf type, which
-  # evaluates every node's configuration inside this one and recurses.
-  k3sNodes = [
-    "junior"
-    "d1"
-    "d2"
-    "d3"
-  ];
-  fallback =
-    h:
-    let
-      dualNet = config.flake.nixosConfigurations.${h}.config.znix.dualNet or { };
-    in
-    lib.optional (dualNet.enable or false) (lib.head (lib.splitString "/" dualNet.fallbackAddress));
-  k3sNodeAddresses =
-    map (h: config.flake.lib.sshHosts.${h}.lan) k3sNodes ++ lib.concatMap fallback k3sNodes;
+  k3sNodeAddresses = (import ../flake/_k3s-nodes.nix { inherit config lib; }).addresses;
 in
 {
   # Shared plumbing for every k3s node in the homelab cluster (agents + the
@@ -185,9 +167,12 @@ in
             # 21 (ISCSI_ERR_NO_OBJS_FOUND): no saved records yet.
             iscsiadm -m node -o update -n node.session.timeo.replacement_timeout -v ${toString iscsiReplacementTimeout} || [[ $? == 21 ]]
             shopt -s nullglob
+            rc=0
             for tmo in /sys/class/iscsi_session/session*/recovery_tmo; do
-              echo ${toString iscsiReplacementTimeout} > "$tmo"
+              # A session that logged out since the glob is gone, not failed.
+              echo ${toString iscsiReplacementTimeout} > "$tmo" || [[ ! -e $tmo ]] || rc=1
             done
+            exit "$rc"
           '';
         };
 
@@ -246,23 +231,42 @@ in
           # Piraeus satellites run on the host network. Only cluster nodes may
           # reach them: the LINSTOR controller on 3367 (TLS), vmagent on 9942
           # (drbd-reactor metrics), and peers on 7000-7999 (DRBD replication,
-          # LINSTOR's default port range, unencrypted). Pod traffic to another
-          # node leaves masqueraded to its node's address.
+          # LINSTOR's default port range, unencrypted).
           #
-          # Pods on this node arrive through the trusted cni0, which accepts
-          # everything before these rules, and the controller and vmagent need
-          # that path to this node's satellite. Pods therefore can still reach
-          # 3367, where the satellite trusts only LINSTOR's internal CA, and
-          # 9942, which serves read-only metrics. No pod needs DRBD, so its
-          # ports refuse the pod interfaces, inserted ahead of the trusted
-          # accepts.
+          # Pods arrive through the trusted cni0, and the controller and
+          # vmagent need that path to this node's satellite. Pods therefore can
+          # still reach 3367, where the satellite trusts only LINSTOR's internal
+          # CA, and 9942, which serves read-only metrics. No pod needs DRBD, so
+          # its ports are dropped for pod traffic in mangle: before any filter
+          # table ACCEPT (k3s inserts its own chains there), and before Flannel
+          # masquerades traffic for another node to this node's address, which
+          # that node accepts. mangle INPUT and FORWARD come after DNAT, so a
+          # Service in front of the ports does not bypass the drop.
           extraCommands = ''
             for ip in ${toString k3sNodeAddresses}; do
               iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports 3367,9942,7000:7999 -j nixos-fw-accept
             done
-            for iface in cni0 flannel.1; do
-              iptables -I nixos-fw -i "$iface" -p tcp --dport 7000:7999 -j nixos-fw-refuse
+            # Reloads rerun this; the chain is rebuilt and each jump added once.
+            iptables -t mangle -N k3s-pod-drbd 2>/dev/null || iptables -t mangle -F k3s-pod-drbd
+            iptables -t mangle -A k3s-pod-drbd -m addrtype --dst-type LOCAL -j DROP
+            for ip in ${toString k3sNodeAddresses}; do
+              iptables -t mangle -A k3s-pod-drbd -d "$ip" -j DROP
             done
+            for hook in INPUT FORWARD; do
+              for iface in cni0 flannel.1; do
+                iptables -t mangle -C "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd 2>/dev/null ||
+                  iptables -t mangle -I "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd
+              done
+            done
+          '';
+          extraStopCommands = ''
+            for hook in INPUT FORWARD; do
+              for iface in cni0 flannel.1; do
+                iptables -t mangle -D "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd 2>/dev/null || true
+              done
+            done
+            iptables -t mangle -F k3s-pod-drbd 2>/dev/null || true
+            iptables -t mangle -X k3s-pod-drbd 2>/dev/null || true
           '';
           allowedUDPPorts = [ 8472 ];
           trustedInterfaces = [
