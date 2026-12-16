@@ -2,7 +2,7 @@
 {
   # Shared base for the Dell XPS 9380 machines.
   flake.modules.nixos.dell-xps-9380 =
-    { config, pkgs, ... }:
+    { config, ... }:
     {
       imports =
         (with inputs.self.modules.nixos; [
@@ -57,28 +57,19 @@
       time.timeZone = "Europe/Berlin";
       i18n.defaultLocale = "en_US.UTF-8";
 
-      # Headless: the panel is otherwise never idle-blanked, so it stays lit
-      # 24/7 behind the closed lid. Blank the console after 60s of inactivity.
-      boot.kernelParams = [ "consoleblank=60" ];
-
-      # The kernel's default VT blank level only blacks out the framebuffer:
-      # i915 keeps the eDP pipe and backlight running. VESA powerdown mode makes
-      # the idle blank turn the pipe and backlight off. A keypress on the
-      # console wakes it.
-      systemd.services.console-powerdown = {
-        description = "Power the panel down when the console blanks";
+      # Headless: keep the panel dark behind the closed lid. A console blank is
+      # not enough: whenever the last DRM client closes the card, the fbdev
+      # helper restores its mode and relights the pipe while fbcon still counts
+      # itself blanked, so the panel stays on until reboot. Forcing the
+      # connector to disconnected keeps it out of every modeset. Undo with
+      # `echo detect` to the same file for a local console.
+      systemd.services.panel-off = {
+        description = "Force the internal panel off";
         wantedBy = [ "multi-user.target" ];
-        path = [ pkgs.util-linux ];
         serviceConfig.Type = "oneshot";
-        # vesa_blank_mode is global, but the ioctl must target a VT.
-        # setterm refuses to run without a terminal type; units get no $TERM.
-        # A console already blanked keeps its old blank mode until it is
-        # unblanked, so poke it awake and force a fresh powerdown blank.
+        # An unmatched glob writes to the literal path and fails the unit.
         script = ''
-          s() { setterm --term linux "$@" </dev/tty1 >/dev/tty1; }
-          s --powersave powerdown
-          s --blank poke
-          s --blank force
+          for s in /sys/class/drm/card*-eDP-1/status; do echo off >"$s"; done
         '';
       };
 
