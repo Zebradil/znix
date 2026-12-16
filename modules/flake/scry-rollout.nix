@@ -24,8 +24,8 @@ in
         # reboot, or after a refused one, leaves an operator's cordon in place.
         cordonMark = "znix.zebradil.dev/rollout-cordon";
         # `run` prefixes each kubectl call, such as a deadline wrapper. The
-        # uncordon comes first: a mark left behind is replaced by the next
-        # drain, a cordon without its mark would stay.
+        # uncordon comes first: a stray mark on a schedulable node is replaced
+        # by the next drain, a cordon without its mark would stay.
         uncordonIfOurs = run: ''
           uncordon_if_ours() {
             local ours
@@ -43,10 +43,14 @@ in
           runtimeInputs = [ pkgs.kubectl ];
           text = ''
             [[ $SCRY_REBOOT == 1 ]] || exit 0
+            # A node already cordoned keeps its mark as it is: present after a
+            # failed run of the rollout, which a retry still lifts, absent for an
+            # operator's cordon.
+            # shortcut: a mark left by a failed run, on a node an operator then
+            # uncordoned and cordoned again by hand, reads as the rollout's;
+            # remove the mark with the manual uncordon.
             unschedulable=$(${kubectl} get node "$SCRY_HOST" -o jsonpath='{.spec.unschedulable}')
-            if [[ $unschedulable == true ]]; then
-              ${kubectl} annotate node "$SCRY_HOST" ${cordonMark}-
-            else
+            if [[ $unschedulable != true ]]; then
               ${kubectl} annotate --overwrite node "$SCRY_HOST" ${cordonMark}=true
             fi
             ${kubectl} drain "$SCRY_HOST" --ignore-daemonsets --delete-emptydir-data --timeout=15m
@@ -126,7 +130,7 @@ in
                   problems+="no LinstorSatellite objects"$'\n'
                 fi
                 if ! volumes=$(bounded ${kubectl} get pv -o json |
-                  jq -c '[.items[] | select(.spec.csi.driver == "linstor.csi.linbit.com") | .spec.csi.volumeHandle]'); then
+                  bounded jq -c '[.items[] | select(.spec.csi.driver == "linstor.csi.linbit.com") | .spec.csi.volumeHandle]'); then
                   problems+="cannot list LINSTOR volumes"$'\n'
                   volumes='[]'
                 fi
@@ -146,13 +150,21 @@ in
                     problems+="$node: drbdsetup status failed"$'\n'
                     continue
                   fi
-                  if ! jq -se 'length == 1 and (.[0] | type == "array")' <<<"$status" >/dev/null 2>&1; then
+                  if ! bounded jq -se 'length == 1 and (.[0] | type == "array")' <<<"$status" >/dev/null 2>&1; then
                     problems+="$node: drbdsetup status is not one JSON array"$'\n'
                     continue
                   fi
-                  statuses+=$(jq -c --arg node "$node" '{node: $node, status: .}' <<<"$status")$'\n'
+                  # shellcheck disable=SC2016 # a jq program, behind the wrapper
+                  if ! report=$(bounded jq -c --arg node "$node" '{node: $node, status: .}' <<<"$status"); then
+                    problems+="$node: cannot read drbdsetup status"$'\n'
+                    continue
+                  fi
+                  statuses+=$report$'\n'
                 done
-                problems+=$(jq -rs --argjson volumes "$volumes" '
+                # Parsing counts against the deadline too: a verdict that
+                # arrives after it is not taken.
+                # shellcheck disable=SC2016 # a jq program, behind the wrapper
+                if ! verdict=$(bounded jq -rs --argjson volumes "$volumes" '
                   . as $reports
                   | ($volumes[] as $v
                      | [$reports[] | select(any(.status[]; .name == $v
@@ -163,7 +175,10 @@ in
                     ($reports[] | .node as $n | .status[] | .name as $r | .connections[]
                      | select(."connection-state" != "Connected")
                      | "\($n) \($r): peer \(.name) \(."connection-state")")
-                ' <<<"$statuses")
+                ' <<<"$statuses"); then
+                  verdict="cannot evaluate the satellite statuses"
+                fi
+                problems+=$verdict
                 [[ -n $problems ]] || exit 0
                 unsynced=$problems
                 printf 'waiting for DRBD sync:\n%s\n' "$unsynced"

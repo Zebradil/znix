@@ -246,27 +246,21 @@ in
             for ip in ${toString k3sNodeAddresses}; do
               iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports 3367,9942,7000:7999 -j nixos-fw-accept
             done
-            # Reloads rerun this; the chain is rebuilt and each jump added once.
-            iptables -t mangle -N k3s-pod-drbd 2>/dev/null || iptables -t mangle -F k3s-pod-drbd
-            iptables -t mangle -A k3s-pod-drbd -m addrtype --dst-type LOCAL -j DROP
-            for ip in ${toString k3sNodeAddresses}; do
-              iptables -t mangle -A k3s-pod-drbd -d "$ip" -j DROP
-            done
+            # Reloads rerun this without taking the drop down first: a reload's
+            # temporary drop covers only INPUT. The chain is replaced in one
+            # commit and each jump added once. Stopping the firewall leaves it.
+            iptables-restore -w --noflush <<EOF
+            *mangle
+            :k3s-pod-drbd - [0:0]
+            -A k3s-pod-drbd -m addrtype --dst-type LOCAL -j DROP
+            ${lib.concatMapStrings (ip: "-A k3s-pod-drbd -d ${ip} -j DROP\n") k3sNodeAddresses}COMMIT
+            EOF
             for hook in INPUT FORWARD; do
               for iface in cni0 flannel.1; do
                 iptables -t mangle -C "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd 2>/dev/null ||
                   iptables -t mangle -I "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd
               done
             done
-          '';
-          extraStopCommands = ''
-            for hook in INPUT FORWARD; do
-              for iface in cni0 flannel.1; do
-                iptables -t mangle -D "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd 2>/dev/null || true
-              done
-            done
-            iptables -t mangle -F k3s-pod-drbd 2>/dev/null || true
-            iptables -t mangle -X k3s-pod-drbd 2>/dev/null || true
           '';
           allowedUDPPorts = [ 8472 ];
           trustedInterfaces = [

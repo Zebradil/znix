@@ -1085,11 +1085,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797420008,
-        "narHash": "sha256-GmiPvoXfVbAsXc9bx9D2Vyc0wPh6MF6sHUCfG6SQcWo=",
+        "lastModified": 1797421377,
+        "narHash": "sha256-seoPSBVJdN1VlVUK3StfRnJ2JTvg310AvgOc6glHjNM=",
         "owner": "Zebradil",
         "repo": "scry",
-        "rev": "72e2ffa6f4176ae41a2d6b5623d32863e18717f3",
+        "rev": "78b2728b88d57b0d5be7ce174d4b585256208e8b",
         "type": "github"
       },
       "original": {

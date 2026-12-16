@@ -12,7 +12,8 @@ src=$1
 before_reboot=$2
 drain=$3
 REAL_SLEEP=$(command -v sleep)
-export REAL_SLEEP
+REAL_JQ=$(command -v jq)
+export REAL_SLEEP REAL_JQ
 fails=0
 
 # One satellite report: resource pvc-1 with the given disk and connection state.
@@ -20,14 +21,18 @@ report() { # disk-state [connection-state]
   printf '[{"name":"pvc-1","devices":[{"volume":0,"disk-state":"%s"}],"connections":[{"name":"peer","connection-state":"%s"}]}]\n' "$1" "${2:-Connected}"
 }
 
-setup() { # [hook]
-  R=$(mktemp -d)
-  mkdir -p "$R/bin"
+use() { # hook
   # The hook's own PATH would put the real kubectl first; the budget (DL,
   # default 3), kill grace and cleanup reserve shrink so failing cases end in
   # seconds.
   sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-3}/' \
-    -e 's/^grace=5$/grace=1/' -e 's/end - 60/end - 3/' "${1:-$src}" >"$R/run.sh"
+    -e 's/^grace=5$/grace=1/' -e 's/end - 60/end - 3/' "$1" >"$R/run.sh"
+}
+
+setup() { # [hook]
+  R=$(mktemp -d)
+  mkdir -p "$R/bin"
+  use "${1:-$src}"
   cat >"$R/bin/kubectl" <<EOF
 #!$BASH
 a="\$*"
@@ -41,7 +46,9 @@ case "\$a" in
   *" get linstorsatellites"*) printf 'd1 d2 junior' ;;
   *" get node "*"unschedulable"*) [[ ! -f \$R/cordoned ]] || printf true ;;
   *" get node "*"annotations"*) [[ ! -f \$R/ours ]] || printf true ;;
-  *" annotate "*) echo "annotate \${a##* }" >>"\$R/log" ;;
+  *" annotate "*)
+    echo "annotate \${a##* }" >>"\$R/log"
+    case "\$a" in *-) rm -f "\$R/ours" ;; *=true) touch "\$R/ours" ;; esac ;;
   *" drain "*) echo "drain" >>"\$R/log" ;;
   *" get pv "*) cat "\$R/pvs" ;;
   *" get pods "*)
@@ -60,7 +67,12 @@ case "\$a" in
 esac
 EOF
   printf '#!%s\necho "sleep $*" >>%s/log\n' "$BASH" "$R" >"$R/bin/sleep"
-  chmod +x "$R/bin/kubectl" "$R/bin/sleep"
+  cat >"$R/bin/jq" <<EOF
+#!$BASH
+[[ -f $R/slow-jq ]] && "\$REAL_SLEEP" "\$(<"$R/slow-jq")"
+exec "\$REAL_JQ" "\$@"
+EOF
+  chmod +x "$R/bin/kubectl" "$R/bin/sleep" "$R/bin/jq"
   : >"$R/log"
   echo '{"items":[{"spec":{"csi":{"driver":"linstor.csi.linbit.com","volumeHandle":"pvc-1"}}},{"spec":{"csi":{"driver":"csi.san.synology.com","volumeHandle":"lun"}}}]}' >"$R/pvs"
   for n in d1 d2 junior; do echo "pod/sat-$n" >"$R/pods-$n"; done
@@ -152,7 +164,15 @@ check "drain marks a cordon of its own" '[[ $rc == 0 ]] &&
   [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon=true\ndrain'"'"' ]]'
 
 setup "$drain"; touch "$R/cordoned"; run
-check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] &&
-  [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon-\ndrain'"'"' ]]'
+check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] && [[ $(<"$R/log") == drain && ! -f $R/ours ]]'
+
+# A retry after a run that failed between the drain and the reboot finds the
+# node still cordoned and marked; its failed recheck must still lift the cordon.
+setup "$drain"; touch "$R/cordoned" "$R/ours"; run
+use "$before_reboot"; report Diskless >"$R/status-d2"; run DL=6
+check "a retry still lifts the rollout's cordon" '[[ $rc != 0 ]] && grep -qx "uncordon d1" "$R/log"'
+
+setup; echo 2 >"$R/slow-jq"; run
+check "a verdict parsed after the deadline is not taken" '[[ $rc != 0 ]] && ((took <= 4))'
 
 exit $fails

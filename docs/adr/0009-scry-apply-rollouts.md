@@ -19,6 +19,11 @@ place two drivers could take nodes down at once.
   an operator's maintenance cordon stays. The hooks reach the API server
   at junior's address, not through DNS, so a broken resolver cannot leave a node
   cordoned.
+- **The deployer runs the scry this flake locks.** The `preReboot` hook phase
+  came after scry v0.9.1 ([scry#106](https://github.com/Zebradil/scry/pull/106));
+  an older scry rejects the policy, reading `preReboot` as an unknown field.
+  Before the first apply from a revision that bumps scry, switch the deployer's
+  home configuration, which installs that scry (`modules/home/cli-tools.nix`).
 - **Server first, d1 last.** An agent must never run a newer k3s than the
   server. d1 is the LAN resolver ([ADR 0006](0006-lan-dns-service-address.md)).
   With one node at a time, outages never overlap, so d1's place does not change
