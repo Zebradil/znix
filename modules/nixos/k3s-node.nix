@@ -1,4 +1,8 @@
-_: {
+{ config, lib, ... }:
+let
+  k3sNodeAddresses = (import ../flake/_k3s-nodes.nix { inherit config lib; }).addresses;
+in
+{
   # Shared plumbing for every k3s node in the homelab cluster (agents + the
   # `junior` server). Both roles are also workers, so they share the same
   # datastore token, Harbor pull credentials, iSCSI host wiring and worker
@@ -13,6 +17,7 @@ _: {
     }:
     let
       cfg = config.znix.k3sNode;
+      iscsiReplacementTimeout = 600;
     in
     {
       options.znix.k3sNode = {
@@ -135,6 +140,55 @@ _: {
         services.openiscsi = {
           enable = true;
           name = "iqn.2005-03.org.open-iscsi:${config.networking.hostName}";
+          # How long I/O waits for a lost session to return before it fails up
+          # to the filesystem. At the default (120s) a NAS reboot outlasts it,
+          # btrfs on the LUN aborts its transaction and stays forced read-only
+          # until a node-level remount. Waiting longer turns a NAS reboot into a
+          # stall that resumes on its own. iscsid.conf seeds only new node
+          # records; iscsi-replacement-timeout below updates the rest.
+          extraConfig = "node.session.timeo.replacement_timeout = ${toString iscsiReplacementTimeout}";
+        };
+
+        # synology-csi rediscovers targets with `--op new`, which keeps saved
+        # node records and their old timeout across every relogin. Rewrite the
+        # records, and the live sessions' recovery_tmo, which is the same
+        # timeout as the kernel applies it.
+        systemd.services.iscsi-replacement-timeout = {
+          description = "Apply the iSCSI replacement timeout to saved records and live sessions";
+          after = [ "iscsid.service" ];
+          wants = [ "iscsid.service" ];
+          wantedBy = [ "multi-user.target" ];
+          path = [ config.services.openiscsi.package ];
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+          };
+          script = ''
+            # 21 (ISCSI_ERR_NO_OBJS_FOUND): no saved records yet.
+            iscsiadm -m node -o update -n node.session.timeo.replacement_timeout -v ${toString iscsiReplacementTimeout} || [[ $? == 21 ]]
+            shopt -s nullglob
+            rc=0
+            for tmo in /sys/class/iscsi_session/session*/recovery_tmo; do
+              # A session that logged out since the glob is gone, not failed.
+              echo ${toString iscsiReplacementTimeout} > "$tmo" || [[ ! -e $tmo ]] || rc=1
+            done
+            exit "$rc"
+          '';
+        };
+
+        # Piraeus (LINSTOR + DRBD) replicates volumes across the nodes' local
+        # disks. NixOS ships the module, so the satellite's module-loader init
+        # container, which compiles DRBD against distro kernel headers, is
+        # removed in myks-homelab and the host loads it instead. LINSTOR manages
+        # DRBD through drbdsetup and refuses a module that would call out to a
+        # usermode helper.
+        boot = {
+          extraModulePackages = [ config.boot.kernelPackages.drbd ];
+          kernelModules = [
+            "drbd"
+            "drbd_transport_tcp"
+          ];
+          extraModprobeConfig = "options drbd usermode_helper=disabled";
         };
 
         # nixpkgs enables both iscsid.service and iscsid.socket but orders
@@ -174,6 +228,40 @@ _: {
             9820
             9821
           ];
+          # Piraeus satellites run on the host network. Only cluster nodes may
+          # reach them: the LINSTOR controller on 3367 (TLS), vmagent on 9942
+          # (drbd-reactor metrics), and peers on 7000-7999 (DRBD replication,
+          # LINSTOR's default port range, unencrypted).
+          #
+          # Pods arrive through the trusted cni0, and the controller and
+          # vmagent need that path to this node's satellite. Pods therefore can
+          # still reach 3367, where the satellite trusts only LINSTOR's internal
+          # CA, and 9942, which serves read-only metrics. No pod needs DRBD, so
+          # its ports are dropped for pod traffic in mangle: before any filter
+          # table ACCEPT (k3s inserts its own chains there), and before Flannel
+          # masquerades traffic for another node to this node's address, which
+          # that node accepts. mangle INPUT and FORWARD come after DNAT, so a
+          # Service in front of the ports does not bypass the drop.
+          extraCommands = ''
+            for ip in ${toString k3sNodeAddresses}; do
+              iptables -A nixos-fw -p tcp -s "$ip" -m multiport --dports 3367,9942,7000:7999 -j nixos-fw-accept
+            done
+            # Reloads rerun this without taking the drop down first: a reload's
+            # temporary drop covers only INPUT. The chain is replaced in one
+            # commit and each jump added once. Stopping the firewall leaves it.
+            iptables-restore -w --noflush <<EOF
+            *mangle
+            :k3s-pod-drbd - [0:0]
+            -A k3s-pod-drbd -m addrtype --dst-type LOCAL -j DROP
+            ${lib.concatMapStrings (ip: "-A k3s-pod-drbd -d ${ip} -j DROP\n") k3sNodeAddresses}COMMIT
+            EOF
+            for hook in INPUT FORWARD; do
+              for iface in cni0 flannel.1; do
+                iptables -t mangle -C "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd 2>/dev/null ||
+                  iptables -t mangle -I "$hook" -i "$iface" -p tcp --dport 7000:7999 -j k3s-pod-drbd
+              done
+            done
+          '';
           allowedUDPPorts = [ 8472 ];
           trustedInterfaces = [
             "flannel.1"
