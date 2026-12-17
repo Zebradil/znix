@@ -73,6 +73,22 @@
         '';
       };
 
+      # Always on AC, upright with the lid closed: a battery held at 100 % wears
+      # fast and can swell. Dell's "Primarily AC" (Trickle) mode still charges
+      # to full; Custom caps it. dell-laptop keeps written thresholds but uses
+      # them only after charge_types switches to Custom, so the mode goes last.
+      systemd.services.battery-charge-limit = {
+        description = "Cap the battery charge at 80 %";
+        wantedBy = [ "multi-user.target" ];
+        serviceConfig.Type = "oneshot";
+        script = ''
+          b=/sys/class/power_supply/BAT0
+          echo 70 >"$b/charge_control_start_threshold"
+          echo 80 >"$b/charge_control_end_threshold"
+          echo Custom >"$b/charge_types"
+        '';
+      };
+
       # Headless with the lid closed: nothing must ever suspend. Mask the sleep
       # targets and tell logind to ignore the lid on every power source.
       systemd.targets = {
