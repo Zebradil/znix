@@ -43,7 +43,17 @@ _: {
           # subdomains don't leak upstream (#237).
           search = [ "lan" ];
           useDHCP = false;
-          wireless.iwd.enable = true;
+          wireless.iwd = {
+            enable = true;
+            # Keep the driver's interface instead of one iwd creates as its
+            # netlink socket owner. The kernel destroys an owned interface when
+            # any generic-netlink socket with the owner's port ID closes, in any
+            # network namespace (nl80211_netlink_notify skips the netns check).
+            # Container processes reuse iwd's boot-time PID as their port ID:
+            # piraeus ha-controller's drbdsetup did, and WiFi vanished ~32 min
+            # after every boot.
+            settings.DriverQuirks.DefaultInterface = "*";
+          };
           nameservers = [ cfg.gateway ];
         };
 
