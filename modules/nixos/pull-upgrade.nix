@@ -158,9 +158,12 @@ _: {
 
           # Exactly one realized toplevel of this host: a signed toplevel of
           # another host would substitute just as well, and its .drv recipe
-          # (also in the manifest) would need building.
+          # (also in the manifest) would need building. A manifest for
+          # anything else is an error that names what it got, not jq's silent
+          # exit 4 of an empty select.
           target=$(jq -er --arg attr ${lib.escapeShellArg attr} --arg host ${lib.escapeShellArg host} '
-            select(.version == 3 and .flake == "znix" and .branch == "main" and .attr == $attr)
+            if .version == 3 and .flake == "github.com/zebradil/znix" and .branch == "main" and .attr == $attr then .
+            else error("manifest is not znix main \($attr): version \(.version), flake \(.flake), branch \(.branch), attr \(.attr)") end
             | [.closure[] | select(test("^/nix/store/[0-9a-z]{32}-nixos-system-\($host)-[0-9][^/]*$") and (endswith(".drv") | not))]
             | if length == 1 then .[0] else error("want one toplevel, got \(length)") end
           ' <<<"$manifest")

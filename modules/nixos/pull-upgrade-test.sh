@@ -88,7 +88,7 @@ EOF
 }
 
 manifest() { # closure entries...
-  jq -nc --args '{version:3,flake:"znix",gen:"g",branch:"main",attr:"checks.x86_64-linux.lenovo-build",timestamp:"2026-12-06T00:00:00Z",closure:$ARGS.positional}' "$@" >"$R/manifest"
+  jq -nc --arg flake "${FLAKE:-github.com/zebradil/znix}" --args '{version:3,flake:$flake,gen:"g",branch:"main",attr:"checks.x86_64-linux.lenovo-build",timestamp:"2026-12-06T00:00:00Z",closure:$ARGS.positional}' "$@" >"$R/manifest"
 }
 
 run() {
@@ -109,6 +109,11 @@ check() { # name condition
 setup; manifest "$NEW.drv" "/nix/store/${H}-hello"
 rc=$(run)
 check "drv-only manifest rejected" '[[ $rc != 0 ]] && ! grep -q switch "$R/log" 2>/dev/null'
+
+# 1a: a manifest of another flake id is rejected with a message, not a silent jq exit.
+setup; FLAKE=znix manifest "$NEW"
+rc=$(run)
+check "foreign flake id rejected loudly" '[[ $rc != 0 ]] && grep -q "manifest is not znix main" "$R/out" && ! grep -q "^switch" "$R/log" 2>/dev/null'
 
 # 1b: recipe and realized toplevel together: the realized one is chosen.
 setup; manifest "$NEW.drv" "$NEW"
