@@ -155,6 +155,31 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestPodWatch(t *testing.T) {
+	var log strings.Builder
+	logSink = &log
+	defer func() { logSink = os.Stderr }()
+	w := &podWatch{start: time.Now(), ln: io.NopCloser(nil), running: map[string]bool{}}
+	for _, ev := range []string{
+		`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"0/3 nodes"}]}`,
+		`{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True"}],"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`,
+	} {
+		var st podStatus
+		if err := json.Unmarshal([]byte(ev), &st); err != nil {
+			t.Fatal(err)
+		}
+		w.observe("MODIFIED", st)
+	}
+	if term, unsched := w.reasons(); term != "" || unsched != "" {
+		t.Errorf("reasons after scheduling: %q, %q", term, unsched)
+	}
+	for _, want := range []string{"executor scheduled after", "executor container executor running after"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log lacks %q:\n%s", want, log.String())
+		}
+	}
+}
+
 func TestDialPinned(t *testing.T) {
 	cert, pin, err := selfSigned()
 	if err != nil {
@@ -355,9 +380,10 @@ func TestExecutor(t *testing.T) {
 	if code != 103 {
 		t.Fatalf("exit %d, want 103; relay:\n%s\nagent:\n%s", code, out, agentLog.String())
 	}
-	for _, want := range []string{"executor pod runner-abc-exec-x1 created after", "executor scheduled after",
-		"executor container executor running after", `.runner "{\"agentName\":\"r1\"}", jitconfig set false`,
-		"control frame 5", "remote Worker exited 103"} {
+	// The agent may connect before the watch delivers the pod's events, so
+	// the startup log lines are TestPodWatch's.
+	for _, want := range []string{"executor pod runner-abc-exec-x1 created after",
+		`.runner "{\"agentName\":\"r1\"}", jitconfig set false`, "control frame 5", "remote Worker exited 103"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("relay output lacks %q:\n%s", want, out)
 		}

@@ -313,9 +313,12 @@ func (w *podWatch) observe(evType string, st podStatus) {
 		return
 	}
 	for _, c := range st.Conditions {
-		if c.Type == "PodScheduled" && c.Status == "True" && !w.scheduled {
-			w.scheduled = true
-			logf("executor scheduled after %s", time.Since(w.start))
+		if c.Type == "PodScheduled" && c.Status == "True" {
+			w.unschedulable = ""
+			if !w.scheduled {
+				w.scheduled = true
+				logf("executor scheduled after %s", time.Since(w.start))
+			}
 		}
 	}
 	for _, c := range st.ContainerStatuses {
