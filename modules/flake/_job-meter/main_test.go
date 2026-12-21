@@ -116,6 +116,9 @@ func TestMeterJobLife(t *testing.T) {
 	os.RemoveAll(filepath.Join(p.root, "30"))
 	p.cgroup("20", 500<<20, 100<<20, 2600<<20, 16_000_000, 1_700_000)
 	m.sample(t0.Add(5 * time.Second))
+	// The peak rises after the last full sample.
+	p.cgroup("20", 500<<20, 100<<20, 2700<<20, 16_000_000, 1_700_000)
+	m.fast(t0.Add(5500 * time.Millisecond))
 
 	// The runner container exits: its processes and cgroup vanish.
 	os.RemoveAll(filepath.Join(p.root, "20"))
@@ -123,10 +126,10 @@ func TestMeterJobLife(t *testing.T) {
 
 	got := m.record()
 	want := record{
-		V: 1, IntervalMS: 100, Samples: 6,
+		V: 1, IntervalMS: 100, Samples: 7,
 		JobStart: "2026-12-21T01:25:22Z", JobEnd: "2026-12-21T01:25:24Z",
 		WSMax: 2500 << 20, WSMaxAt: "2026-12-21T01:25:23Z",
-		Peak: 2600 << 20, Limit: 6442450944,
+		Peak: 2700 << 20, Limit: 6442450944,
 		CPUS: 13, MemSomeS: 0.6, MemFullS: 0.3, CPUSomeS: 0.6, IOFullS: 0.3,
 		End: "cgroup-gone",
 	}

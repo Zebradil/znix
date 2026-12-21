@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,9 @@ func fakeWorker() {
 		os.Exit(2)
 	}
 	fmt.Printf("fake worker: type %d job %q\n", typ, decodeUTF16LE(body)[:12])
+	runner, _ := os.ReadFile(filepath.Join(os.Getenv("RUNNER_ROOT"), ".runner"))
+	_, jit := os.LookupEnv("ACTIONS_RUNNER_INPUT_JITCONFIG")
+	fmt.Printf("fake worker: .runner %q, jitconfig set %v\n", runner, jit)
 	typ, _, err = readFrame(in)
 	if err != nil {
 		os.Exit(2)
@@ -69,7 +73,9 @@ func TestTokenClaims(t *testing.T) {
 	}
 }
 
-func runShim(t *testing.T, env string, frames ...[]byte) (string, int) {
+// copies returns a directory holding the test binary as Runner.Worker and
+// Runner.Worker.stock.
+func copies(t *testing.T) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -85,11 +91,17 @@ func runShim(t *testing.T, env string, frames ...[]byte) (string, int) {
 			t.Fatal(err)
 		}
 	}
+	return dir
+}
+
+func runShim(t *testing.T, env []string, frames ...[]byte) (string, int) {
+	t.Helper()
+	dir := copies(t)
 	shimIn, listenerOut, _ := os.Pipe()
 	listenerIn, shimOut, _ := os.Pipe()
 	cmd := exec.Command(filepath.Join(dir, "Runner.Worker"), "spawnclient", "3", "4")
 	cmd.ExtraFiles = []*os.File{shimIn, shimOut}
-	cmd.Env = append(os.Environ(), "SHIM_TEST=1", env)
+	cmd.Env = append(append(os.Environ(), "SHIM_TEST=1"), env...)
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
@@ -125,7 +137,7 @@ func frame(typ int32, body []byte) []byte {
 
 func TestPassthrough(t *testing.T) {
 	exp := time.Now().Unix() + 3600
-	out, code := runShim(t, "WORKER_SHIM_MODE=", frame(1, jobBody(exp)), frame(2, nil))
+	out, code := runShim(t, []string{"WORKER_SHIM_MODE="}, frame(1, jobBody(exp)), frame(2, nil))
 	if code != 103 {
 		t.Fatalf("exit %d, want 103; output:\n%s", code, out)
 	}
@@ -140,8 +152,63 @@ func TestPassthrough(t *testing.T) {
 }
 
 func TestFailFast(t *testing.T) {
-	out, code := runShim(t, "WORKER_SHIM_MODE=fail-fast", frame(1, jobBody(time.Now().Unix()+60)))
+	out, code := runShim(t, []string{"WORKER_SHIM_MODE=fail-fast"}, frame(1, jobBody(time.Now().Unix()+60)))
 	if code != 1 || !strings.Contains(out, "fail-fast test mode") || strings.Contains(out, "fake worker") {
+		t.Fatalf("exit %d; output:\n%s", code, out)
+	}
+}
+
+func agentEnv(t *testing.T) []string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return []string{"WORKER_SHIM_LISTEN=" + addr, "WORKER_SHIM_TOKEN_FILE=" + filepath.Join(t.TempDir(), "token")}
+}
+
+func TestAgent(t *testing.T) {
+	common := agentEnv(t)
+	agentRoot := filepath.Join(t.TempDir(), "agent-root")
+	agent := exec.Command(filepath.Join(copies(t), "Runner.Worker"), "agent")
+	agent.Env = append(append(os.Environ(), "SHIM_TEST=1", "RUNNER_ROOT="+agentRoot), common...)
+	var agentLog strings.Builder
+	agent.Stdout, agent.Stderr = &agentLog, &agentLog
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer agent.Process.Kill() //nolint:errcheck
+
+	listenerRoot := t.TempDir()
+	os.WriteFile(filepath.Join(listenerRoot, ".runner"), []byte(`{"agentName":"r1"}`), 0o600) //nolint:errcheck
+	env := append([]string{"WORKER_SHIM_MODE=agent", "RUNNER_ROOT=" + listenerRoot,
+		"ACTIONS_RUNNER_INPUT_JITCONFIG=registration-secret"}, common...)
+	out, code := runShim(t, env, frame(1, jobBody(time.Now().Unix()+3600)), frame(2, nil))
+	agent.Wait() //nolint:errcheck
+	if code != 103 {
+		t.Fatalf("exit %d, want 103; shim:\n%s\nagent:\n%s", code, out, agentLog.String())
+	}
+	for _, want := range []string{`job "{\"messageTyp"`, `.runner "{\"agentName\":\"r1\"}", jitconfig set false`,
+		"control frame 2", "agent 127.0.0.1:", "remote Worker exited 103"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("shim output lacks %q:\n%s", want, out)
+		}
+	}
+	for _, s := range []string{".sig", "registration-secret"} {
+		if strings.Contains(out, s) || strings.Contains(agentLog.String(), s) {
+			t.Errorf("%q leaked into output", s)
+		}
+	}
+}
+
+func TestAgentMissing(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, ".runner"), []byte(`{}`), 0o600) //nolint:errcheck
+	env := append([]string{"WORKER_SHIM_MODE=agent", "RUNNER_ROOT=" + root, "WORKER_SHIM_AGENT_TIMEOUT=300ms"}, agentEnv(t)...)
+	out, code := runShim(t, env, frame(1, jobBody(time.Now().Unix()+60)))
+	if code != 1 || !strings.Contains(out, "worker-shim: executor unavailable: no agent within 300ms") {
 		t.Fatalf("exit %d; output:\n%s", code, out)
 	}
 }

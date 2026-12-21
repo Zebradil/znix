@@ -7,7 +7,8 @@
 // Worker, kept next to it as Runner.Worker.stock, and logs the job token's
 // lifetime (never the token). WORKER_SHIM_MODE=fail-fast instead exits 1 right
 // after reading the job, which makes the Listener fail the job at once with
-// this program's output as the error.
+// this program's output as the error. WORKER_SHIM_MODE=agent hands the job to
+// a remote agent over TCP (agent.go).
 package main
 
 import (
@@ -145,6 +146,9 @@ func fdFile(arg, name string) *os.File {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "agent" {
+		os.Exit(agent())
+	}
 	// Container stderr of PID 1 keeps the shim's log in `kubectl logs`; the
 	// Listener drops a valid Worker's output.
 	if f, err := os.OpenFile("/proc/1/fd/2", os.O_WRONLY|os.O_APPEND, 0); err == nil {
@@ -172,6 +176,9 @@ func main() {
 		fmt.Println("worker-shim: fail-fast test mode: the job was acquired and failed on purpose before any step ran.")
 		logf("fail-fast exit after %s", time.Since(start))
 		os.Exit(1)
+	}
+	if os.Getenv("WORKER_SHIM_MODE") == "agent" {
+		os.Exit(toAgent(in, typ, body, start))
 	}
 
 	exe, err := os.Executable()
