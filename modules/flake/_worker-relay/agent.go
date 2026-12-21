@@ -25,6 +25,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -283,6 +284,10 @@ func dialRelay() (net.Conn, []byte, error) {
 	return conn, []byte(token), err
 }
 
+// killGrace is how long a Worker gets to finish its job after the relay is
+// gone; nobody waits for its result then.
+const killGrace = 30 * time.Second
+
 // agent serves one job: it connects to the relay and runs the stock Worker next
 // to this binary under its own RUNNER_ROOT.
 func agent() int {
@@ -310,17 +315,27 @@ func agent() int {
 		logf("agent: job frame: type %d, error %v", jobType, err)
 		return 1
 	}
+	var lost atomic.Bool
+	// exit sends the job's exit code to the relay. The agent's own exit code
+	// is 0 only when the relay got it.
 	exit := func(code int) int {
-		writeFrame(conn, msgExit, []byte(strconv.Itoa(code))) //nolint:errcheck
+		if writeFrame(conn, msgExit, []byte(strconv.Itoa(code))) != nil || lost.Load() {
+			return 1
+		}
 		return 0
 	}
+	failf := func(format string, args ...any) int {
+		fmt.Fprintf(frameWriter{conn, msgStdout}, "worker-relay agent: "+format+"\n", args...)
+		exit(1)
+		return 1
+	}
 	root := os.Getenv("RUNNER_ROOT")
-	if err := os.MkdirAll(root, 0o700); err == nil {
+	err = os.MkdirAll(root, 0o700)
+	if err == nil {
 		err = os.WriteFile(filepath.Join(root, ".runner"), s.Runner, 0o600)
 	}
 	if err != nil {
-		fmt.Fprintf(frameWriter{conn, msgStdout}, "worker-relay agent: prepare RUNNER_ROOT: %v\n", err)
-		return exit(1)
+		return failf("prepare RUNNER_ROOT: %v", err)
 	}
 	workerEnv := []string{"RUNNER_ROOT=" + root}
 	for _, kv := range s.Env {
@@ -331,14 +346,12 @@ func agent() int {
 
 	exe, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(frameWriter{conn, msgStdout}, "worker-relay agent: %v\n", err)
-		return exit(1)
+		return failf("%v", err)
 	}
 	toWorker, workerIn, err1 := os.Pipe()
 	fromWorker, workerOut, err2 := os.Pipe()
 	if err := errors.Join(err1, err2); err != nil {
-		fmt.Fprintf(frameWriter{conn, msgStdout}, "worker-relay agent: %v\n", err)
-		return exit(1)
+		return failf("%v", err)
 	}
 	cmd := exec.Command(exe+".stock", "spawnclient", "3", "4")
 	cmd.ExtraFiles = []*os.File{toWorker, workerOut}
@@ -347,15 +360,23 @@ func agent() int {
 	cmd.SysProcAttr = sysProcAttr()
 	runtime.LockOSThread()
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(frameWriter{conn, msgStdout}, "worker-relay agent: start stock Worker: %v\n", err)
-		return exit(1)
+		return failf("start stock Worker: %v", err)
 	}
 	toWorker.Close()
 	workerOut.Close()
 	go io.Copy(io.Discard, fromWorker) //nolint:errcheck // the Worker never writes here
-	if err := writeFrame(workerIn, jobType, job); err != nil {
-		logf("agent: relay job frame: %v", err)
-	}
+	// The Worker's frames go through a queue: a Worker that stops reading its
+	// pipe must not stall the connection reader, which notices a lost relay.
+	queue := make(chan pipeFrame, 16)
+	queue <- pipeFrame{jobType, job}
+	go func() {
+		for f := range queue {
+			if err := writeFrame(workerIn, f.typ, f.body); err != nil {
+				logf("agent: frame type %d to the Worker: %v", f.typ, err)
+				return
+			}
+		}
+	}()
 	logf("agent: stock Worker pid %d started %s after connect", cmd.Process.Pid, time.Since(connected))
 
 	exited := make(chan struct{})
@@ -367,8 +388,10 @@ func agent() int {
 				case <-exited: // our own close after the exit code went out
 				default:
 					// The relay is gone, and with it the Listener's wait: stop the job.
+					lost.Store(true)
 					logf("agent: relay connection: %v; stopping the Worker", err)
-					cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck
+					cmd.Process.Signal(syscall.SIGTERM)                      //nolint:errcheck
+					time.AfterFunc(killGrace, func() { cmd.Process.Kill() }) //nolint:errcheck
 				}
 				return
 			}
@@ -380,8 +403,10 @@ func agent() int {
 				continue
 			}
 			logf("agent: relaying frame type %d (%d bytes)", t, len(b))
-			if writeFrame(workerIn, t, b) != nil {
-				return
+			select {
+			case queue <- pipeFrame{t, b}:
+			default:
+				logf("agent: the Worker is not reading its pipe; dropped frame type %d", t)
 			}
 		}
 	}()

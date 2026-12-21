@@ -353,22 +353,32 @@ func secrets(p createdPod) []string {
 	return out
 }
 
+const runningPod = `{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True"}],` +
+	`"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`
+
+// startAgent runs the executor's agent as the kubelet would, with extraEnv
+// overriding the pod's env.
+func startAgent(t *testing.T, p createdPod, log io.Writer, extraEnv ...string) *exec.Cmd {
+	c := p.Spec.Containers[0]
+	agent := exec.Command(c.Command[0], c.Command[1:]...)
+	agent.Env = append(os.Environ(), "RELAY_TEST=1")
+	for _, e := range c.Env {
+		agent.Env = append(agent.Env, e.Name+"="+e.Value)
+	}
+	agent.Env = append(agent.Env, extraEnv...)
+	agent.Stdout, agent.Stderr = log, log
+	if err := agent.Start(); err != nil {
+		t.Error(err)
+	}
+	return agent
+}
+
 func TestExecutor(t *testing.T) {
 	var agent *exec.Cmd
 	var agentLog strings.Builder
 	var leaks []string
-	env := fakeAPI(t, `{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True"}],`+
-		`"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`, func(p createdPod) {
-		c := p.Spec.Containers[0]
-		agent = exec.Command(c.Command[0], c.Command[1:]...)
-		agent.Env = append(os.Environ(), "RELAY_TEST=1")
-		for _, e := range c.Env {
-			agent.Env = append(agent.Env, e.Name+"="+e.Value)
-		}
-		agent.Stdout, agent.Stderr = &agentLog, &agentLog
-		if err := agent.Start(); err != nil {
-			t.Error(err)
-		}
+	env := fakeAPI(t, runningPod, func(p createdPod) {
+		agent = startAgent(t, p, &agentLog)
 		leaks = append(secrets(p), "registration-secret", ".sig")
 	})
 	// A frame that is not a cancel waits for the agent and follows the job.
@@ -392,6 +402,25 @@ func TestExecutor(t *testing.T) {
 		if strings.Contains(out, s) || strings.Contains(agentLog.String(), s) {
 			t.Errorf("%q leaked into output", s)
 		}
+	}
+}
+
+func TestExecutorRunnerWriteFails(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, ".runner"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var agent *exec.Cmd
+	var agentLog strings.Builder
+	env := fakeAPI(t, runningPod, func(p createdPod) { agent = startAgent(t, p, &agentLog, "RUNNER_ROOT="+root) })
+	out, code := runRelay(t, env, frame(1, jobBody(time.Now().Unix()+60)))
+	if agent == nil {
+		t.Fatalf("no executor pod created; exit %d, relay:\n%s", code, out)
+	}
+	agent.Wait() //nolint:errcheck
+	if code != 1 || agent.ProcessState.ExitCode() != 1 || !strings.Contains(out, "worker-relay agent: prepare RUNNER_ROOT: ") ||
+		strings.Contains(out, "fake worker") {
+		t.Fatalf("relay exit %d, agent exit %d; relay:\n%s\nagent:\n%s", code, agent.ProcessState.ExitCode(), out, agentLog.String())
 	}
 }
 
