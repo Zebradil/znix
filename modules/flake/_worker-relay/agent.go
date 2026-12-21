@@ -394,6 +394,9 @@ func agent() int {
 	cmd.Env = workerEnv
 	cmd.Stdout, cmd.Stderr = frameWriter{conn, msgStdout}, frameWriter{conn, msgStderr}
 	cmd.SysProcAttr = sysProcAttr()
+	// A job process that inherited the Worker's stdout or stderr must not keep
+	// Wait, and with it the agent, from returning after the Worker exits.
+	cmd.WaitDelay = 10 * time.Second
 	runtime.LockOSThread()
 	if err := cmd.Start(); err != nil {
 		return failf("start stock Worker: %v", err)
