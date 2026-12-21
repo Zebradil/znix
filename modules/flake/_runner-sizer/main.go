@@ -49,6 +49,9 @@ const (
 	retryEvery = 30 * time.Second
 	maxTries   = 20
 	maxUnsent  = 1000
+	// Retries of one tick stop after retryBudget, so the event loop keeps up with
+	// the watches.
+	retryBudget = 20 * time.Second
 )
 
 // fallback is the size of a runner pod not yet seen; the template's own size
@@ -306,10 +309,11 @@ func (s *sizer) get(name string) *tracked {
 func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 	var keep []*unsent
 	failed := false
+	budget := time.Now().Add(retryBudget)
 	for _, u := range s.unsent {
 		// After one failure the rest wait for the next tick: each attempt can take
-		// the full write timeout, and the event loop must keep up with the watches.
-		if failed || now.Before(u.next) {
+		// the full write timeout.
+		if failed || now.Before(u.next) || time.Now().After(budget) {
 			keep = append(keep, u)
 			continue
 		}
@@ -523,8 +527,9 @@ func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *c
 	if end, err := time.Parse(time.RFC3339, m.JobEnd); complete && err == nil {
 		at = end
 	} else if runner != nil && runner.State.Terminated != nil {
-		// shortcut: whole seconds, so two incomplete runs of one key ending in the same
-		// second merge into one run of the history; upgrade if such runs show up.
+		// shortcut: whole seconds, so two runs of one key without job_end (no meter
+		// record, or a job shorter than one Worker scan) that end in the same second
+		// merge into one run of the history; upgrade if such runs show up.
 		at = runner.State.Terminated.FinishedAt
 	}
 	samples := map[string]float64{
