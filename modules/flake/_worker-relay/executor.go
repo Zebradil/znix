@@ -95,8 +95,12 @@ func (k *kube) call(ctx context.Context, method, path string, body any) (*http.R
 	return resp, nil
 }
 
-func (k *kube) do(method, path string, body, out any) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+// do makes one API call that must finish within 30 s and by deadline.
+func (k *kube) do(deadline time.Time, method, path string, body, out any) error {
+	if d := time.Now().Add(30 * time.Second); d.Before(deadline) {
+		deadline = d
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	resp, err := k.call(ctx, method, path, body)
 	if err != nil {
@@ -254,6 +258,7 @@ func executorPod(own map[string]any, p executorParams) (map[string]any, error) {
 
 type podStatus struct {
 	Phase             string
+	PodIP             string
 	Conditions        []struct{ Type, Status, Reason, Message string }
 	ContainerStatuses []struct {
 		Name  string
@@ -312,6 +317,7 @@ type podWatch struct {
 	ln    io.Closer
 
 	mu                      sync.Mutex
+	podIP                   net.IP
 	terminal, unschedulable string
 	scheduled               bool
 	running                 map[string]bool
@@ -322,6 +328,9 @@ func (w *podWatch) observe(evType string, st podStatus) {
 	defer w.mu.Unlock()
 	if w.terminal != "" {
 		return
+	}
+	if ip := net.ParseIP(st.PodIP); ip != nil {
+		w.podIP = ip
 	}
 	for _, c := range st.Conditions {
 		if c.Type == "PodScheduled" && c.Status == "True" {
@@ -349,6 +358,13 @@ func (w *podWatch) observe(evType string, st podStatus) {
 		w.terminal = term
 		w.ln.Close()
 	}
+}
+
+// agentIP is the executor pod's IP, nil until the watch has seen it.
+func (w *podWatch) agentIP() net.IP {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.podIP
 }
 
 func (w *podWatch) reasons() (terminal, unschedulable string) {
@@ -417,6 +433,8 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 	// A cancel or shutdown can come while the executor starts; unread, it
 	// would be lost and the job would start anyway.
 	listener := readListener(in)
+	wait := envDuration("WORKER_RELAY_START_TIMEOUT", 5*time.Minute)
+	deadline := start.Add(wait)
 	runnerRoot := os.Getenv("RUNNER_ROOT")
 	runnerFile, err := os.ReadFile(filepath.Join(runnerRoot, ".runner"))
 	if err != nil {
@@ -444,7 +462,7 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 		return fail(start, "kubernetes client: %v", err)
 	}
 	var own map[string]any
-	if err := k.do(http.MethodGet, "/api/v1/namespaces/"+k.ns+"/pods/"+podName(), nil, &own); err != nil {
+	if err := k.do(deadline, http.MethodGet, "/api/v1/namespaces/"+k.ns+"/pods/"+podName(), nil, &own); err != nil {
 		return fail(start, "get own pod: %v", err)
 	}
 	status, _ := own["status"].(map[string]any)
@@ -479,7 +497,7 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 	var created struct {
 		Metadata struct{ Name, ResourceVersion string }
 	}
-	if err := k.do(http.MethodPost, "/api/v1/namespaces/"+k.ns+"/pods", pod, &created); err != nil {
+	if err := k.do(deadline, http.MethodPost, "/api/v1/namespaces/"+k.ns+"/pods", pod, &created); err != nil {
 		return fail(start, "create executor pod: %v", err)
 	}
 	name := created.Metadata.Name
@@ -489,13 +507,12 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 	defer cancel()
 	w := &podWatch{start: start, ln: ln, running: map[string]bool{}}
 	go k.watch(ctx, name, created.Metadata.ResourceVersion, w)
-	wait := envDuration("WORKER_RELAY_START_TIMEOUT", 5*time.Minute)
 	srv := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
 	var conn net.Conn
 	accepted := make(chan error, 1)
 	go func() {
 		var err error
-		conn, err = acceptAgent(ln, srv, token, start.Add(wait))
+		conn, err = acceptAgent(ln, srv, token, deadline, w.agentIP)
 		accepted <- err
 	}()
 	var early []pipeFrame
