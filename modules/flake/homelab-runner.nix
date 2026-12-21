@@ -7,15 +7,39 @@ in
   # evaluate here and send builds to daddy's store as the untrusted `nixci` user,
   # so the image carries the same Nix as daddy's daemon (both from this flake's
   # nixpkgs) and no build toolchains. No sudo: the runner user cannot escalate.
+  #
+  # Also the two tools of the job-sized-runners project: job-meter ships in the
+  # runner image, so its sidecar runs the image the pod already pulls, and
+  # runner-sizer, which runs outside the runner pods, gets its own image.
   perSystem =
     { pkgs, ... }:
     let
       # perSystem pkgs is plain nixpkgs; the image ships nix-fast-build and
       # nix-eval-jobs, which the workaround overlay patches.
       pkgs' = pkgs.extend config.flake.overlays.workarounds;
+
+      # Both tools use the Go standard library only, hence no vendorHash.
+      goTool =
+        name:
+        pkgs'.buildGoModule {
+          pname = name;
+          version = "0.1.0";
+          src = ./_${name};
+          vendorHash = null;
+          env.CGO_ENABLED = 0;
+        };
+
+      # Native sidecar of the runner pod: samples the runner container's cgroup and
+      # leaves a per-job usage record in its termination message.
+      job-meter = goTool "job-meter";
+      # Shadow sizing controller: watches the runner pods, joins job-meter's records
+      # with the job key and writes them to VictoriaMetrics.
+      runner-sizer = goTool "runner-sizer";
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        inherit job-meter runner-sizer;
+
         homelab-runner-image =
           let
             uid = "1001";
@@ -48,6 +72,7 @@ in
                 # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
                 docker-client
                 github-runner
+                job-meter
               ];
               pathsToLink = [
                 "/bin"
@@ -104,6 +129,18 @@ in
               Labels."org.opencontainers.image.source" = "https://github.com/Zebradil/znix";
             };
           };
+
+        # Static binary only: the API server's CA comes from the service account
+        # mount, and the VictoriaMetrics endpoints are plain HTTP in the cluster.
+        homelab-runner-sizer-image = pkgs'.dockerTools.buildLayeredImage {
+          name = "runner-sizer";
+          contents = [ runner-sizer ];
+          config = {
+            User = "65534:65534";
+            Entrypoint = [ "/bin/runner-sizer" ];
+            Labels."org.opencontainers.image.source" = "https://github.com/Zebradil/znix";
+          };
+        };
       };
     };
 }
