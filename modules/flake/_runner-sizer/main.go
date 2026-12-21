@@ -105,7 +105,7 @@ func parseDefaults(getenv func(string) string) (*defaults, error) {
 			repo, qty, ok := strings.Cut(item, "=")
 			repo = strings.TrimSpace(repo)
 			q, err := parsePositive(strings.TrimSpace(qty))
-			if !ok || repo == "" || err != nil {
+			if !ok || !strings.Contains(repo, "/") || err != nil {
 				return nil, fmt.Errorf("%sMEMORY_LIMIT_BY_REPO: bad item %q", p, item)
 			}
 			d.byRepo[strings.ToLower(repo)] = q
@@ -483,7 +483,7 @@ func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
 		"job": t.key.job}
 	exact, legs, err := s.runs(ctx, t.key)
 	if err != nil {
-		// No history is never a reason to size above the template: fall back to it.
+		// No history is never a reason to size above the default: fall back to it.
 		line["history_error"] = err.Error()
 	}
 	// t.def stays the pod's own size: record falls back to it as the applied limit.

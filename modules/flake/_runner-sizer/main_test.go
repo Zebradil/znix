@@ -268,6 +268,7 @@ func TestParseDefaults(t *testing.T) {
 		{"RUNNER_SIZER_DEFAULT_MEMORY_REQUEST": "-1Gi"},
 		{"RUNNER_SIZER_DEFAULT_CPU": "0"},
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix=Inf"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "znix=10Gi"},
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix"},
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "=1Gi"},
 	} {
@@ -291,8 +292,13 @@ func TestDefaultsKeepAppliedLimit(t *testing.T) {
 	defs := &defaults{size: size{memLimit: 10 * gib, memRequest: 3 * gib, cpu: 1}}
 	_, imported := replayWith(t, defs, nil, event{"pod", "MODIFIED", pod}, runnerEvent(t, x9jmp),
 		event{"pod", "DELETED", pod})
-	want := fmt.Sprintf(`ci_job_memory_limit_bytes{repo="zebradil/znix",workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job="ci / check"} %d `, 6*gib)
-	if !strings.Contains(imported.String(), want) {
-		t.Errorf("import lacks %q:\n%s", want, imported)
+	labels := `{repo="zebradil/znix",workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job="ci / check"}`
+	for _, want := range []string{
+		fmt.Sprintf("ci_job_memory_limit_bytes%s %d ", labels, 6*gib),
+		fmt.Sprintf("ci_job_recommended_memory_limit_bytes%s %d ", labels, 10*gib),
+	} {
+		if !strings.Contains(imported.String(), want) {
+			t.Errorf("import lacks %q:\n%s", want, imported)
+		}
 	}
 }
