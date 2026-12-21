@@ -105,7 +105,8 @@ func parseDefaults(getenv func(string) string) (*defaults, error) {
 			repo, qty, ok := strings.Cut(item, "=")
 			repo = strings.TrimSpace(repo)
 			q, err := parsePositive(strings.TrimSpace(qty))
-			if !ok || !strings.Contains(repo, "/") || err != nil {
+			owner, name, slash := strings.Cut(repo, "/")
+			if !ok || !slash || owner == "" || name == "" || strings.Contains(name, "/") || err != nil {
 				return nil, fmt.Errorf("%sMEMORY_LIMIT_BY_REPO: bad item %q", p, item)
 			}
 			d.byRepo[strings.ToLower(repo)] = q
