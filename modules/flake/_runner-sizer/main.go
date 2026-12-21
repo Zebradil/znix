@@ -614,7 +614,8 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 			ts, _ := v[0].(float64)
 			str, _ := v[1].(string)
 			val, err := strconv.ParseFloat(str, 64)
-			if err != nil {
+			// ParseFloat accepts "NaN" and "Inf"; neither is a usable sample.
+			if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
 				continue
 			}
 			i := id{series.Metric["job"], ts}
