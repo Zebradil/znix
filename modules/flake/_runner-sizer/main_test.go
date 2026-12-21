@@ -319,6 +319,12 @@ func TestServeSize(t *testing.T) {
 			fmt.Fprint(w, `{"status":"error","error":"boom"}`)
 			return
 		}
+		if strings.Contains(q, `repo="zebradil/proxied"`) {
+			// A proxy's error page carrying a cached success body.
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprint(w, history)
+			return
+		}
 		fmt.Fprint(w, history)
 	}))
 	defer vm.Close()
@@ -337,6 +343,7 @@ func TestServeSize(t *testing.T) {
 		{"gate closed", "GET", ok, false, 200, "default", 4 * gib, false},
 		{"gate open", "GET", ok, true, 200, "recommended", 2 * gib, false},
 		{"history error", "GET", strings.Replace(ok, "Znix", "broken", 1), true, 200, "default", 4 * gib, true},
+		{"history HTTP error", "GET", strings.Replace(ok, "Znix", "proxied", 1), true, 200, "default", 4 * gib, true},
 		{"missing job", "GET", "/size?repo=a/b&workflow_ref=w", false, 400, "", 0, false},
 		{"not GET", "POST", ok, false, 405, "", 0, false},
 	} {

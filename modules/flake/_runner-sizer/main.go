@@ -556,8 +556,15 @@ func (s *sizer) serveSize(w http.ResponseWriter, r *http.Request) {
 		// Still a 200: the default is what a job without history gets anyway.
 		resp["history_error"] = err.Error()
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
+	body, err := json.Marshal(resp)
+	if err != nil {
+		// A 500 sends the relay to its fallback instead of an empty 200.
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		resp["encode_error"] = err.Error()
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
+	}
 	line := map[string]any{"event": "size-lookup", "repo": k.repo, "workflow": k.workflow, "job": k.job,
 		"duration_ms": time.Since(start).Milliseconds()}
 	maps.Copy(line, resp)
@@ -578,6 +585,9 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, nil, fmt.Errorf("query: HTTP %s", resp.Status)
+	}
 	var body struct {
 		Status string
 		Error  string
@@ -798,9 +808,10 @@ func main() {
 	defer stop()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/size", s.serveSize)
-	// WriteTimeout covers the history query's own 10 s timeout.
+	// WriteTimeout covers the history query's own 10 s timeout; ReadTimeout
+	// bounds a request body that never arrives.
 	srv := &http.Server{Addr: env("RUNNER_SIZER_LISTEN", ":8080"), Handler: mux,
-		ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
 	go func() { log.Fatal(srv.ListenAndServe()) }()
 	events := make(chan event)
 	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
