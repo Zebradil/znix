@@ -136,6 +136,12 @@ func TestJoin(t *testing.T) {
 // endpoint answers with the given statuses in turn, then 204.
 func replay(t *testing.T, statuses []int, events ...event) (*sizer, *bytes.Buffer) {
 	t.Helper()
+	return replayWith(t, nil, statuses, events...)
+}
+
+// replayWith is replay with configured defaults.
+func replayWith(t *testing.T, defs *defaults, statuses []int, events ...event) (*sizer, *bytes.Buffer) {
+	t.Helper()
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
 	}))
@@ -153,7 +159,7 @@ func replay(t *testing.T, statuses []int, events ...event) (*sizer, *bytes.Buffe
 	t.Cleanup(agent.Close)
 	logOut = io.Discard
 	t.Cleanup(func() { logOut = os.Stdout })
-	s := &sizer{history: vm.URL, importURL: agent.URL, hc: vm.Client(), runners: map[string]*tracked{}}
+	s := &sizer{history: vm.URL, importURL: agent.URL, hc: vm.Client(), runners: map[string]*tracked{}, defaults: defs}
 	for _, ev := range events {
 		s.handle(context.Background(), ev)
 	}
@@ -231,5 +237,71 @@ func TestRetriesStopAtFirstFailure(t *testing.T) {
 	s.housekeep(context.Background(), time.Now())
 	if attempts != 1 || len(s.unsent) != 3 {
 		t.Errorf("%d attempts, %d unsent; want 1 and 3", attempts, len(s.unsent))
+	}
+}
+
+func TestParseDefaults(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if d, err := parseDefaults(env(nil)); d != nil || err != nil {
+		t.Fatalf("unset: got %+v, %v; want nil, nil", d, err)
+	}
+	d, err := parseDefaults(env(map[string]string{
+		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT":         "4Gi",
+		"RUNNER_SIZER_DEFAULT_CPU":                  "500m",
+		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "Zebradil/znix = 10Gi, zebradil/kasha=2Gi",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.forRepo("zebradil/sito"); got != (size{memLimit: 4 * gib, memRequest: 3 * gib, cpu: 0.5}) {
+		t.Errorf("sito: %+v", got)
+	}
+	if got := d.forRepo("zebradil/znix").memLimit; got != 10*gib {
+		t.Errorf("znix limit %v, want 10Gi", got)
+	}
+	if got := d.forRepo("zebradil/kasha"); got.memLimit != 2*gib || got.memRequest != 2*gib {
+		t.Errorf("kasha: %+v, want limit and request 2Gi", got)
+	}
+	for _, bad := range []map[string]string{
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT": "lots"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT": "NaN"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_REQUEST": "-1Gi"},
+		{"RUNNER_SIZER_DEFAULT_CPU": "0"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix=Inf"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "znix=10Gi"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "/znix=10Gi"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/=10Gi"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix/extra=10Gi"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "=1Gi"},
+	} {
+		if _, err := parseDefaults(env(bad)); err == nil {
+			t.Errorf("%v: no error", bad)
+		}
+	}
+}
+
+// Configured defaults size the recommendation only: the applied limit stays the
+// pod's own, also when the container status carries no resources.
+func TestDefaultsKeepAppliedLimit(t *testing.T) {
+	var p map[string]any
+	if err := json.Unmarshal(podWithMeter(t, `{"v":1,"interval_ms":100,"samples":0,"end":"sigterm"}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p["status"].(map[string]any)["containerStatuses"].([]any) {
+		delete(c.(map[string]any), "resources")
+	}
+	pod, _ := json.Marshal(p)
+	defs := &defaults{size: size{memLimit: 10 * gib, memRequest: 3 * gib, cpu: 1}}
+	_, imported := replayWith(t, defs, nil, event{"pod", "MODIFIED", pod}, runnerEvent(t, x9jmp),
+		event{"pod", "DELETED", pod})
+	labels := `{repo="zebradil/znix",workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job="ci / check"}`
+	for _, want := range []string{
+		fmt.Sprintf("ci_job_memory_limit_bytes%s %d ", labels, 6*gib),
+		fmt.Sprintf("ci_job_recommended_memory_limit_bytes%s %d ", labels, 10*gib),
+	} {
+		if !strings.Contains(imported.String(), want) {
+			t.Errorf("import lacks %q:\n%s", want, imported)
+		}
 	}
 }
