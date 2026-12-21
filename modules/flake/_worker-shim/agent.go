@@ -276,13 +276,18 @@ func agent() int {
 	}
 	logf("agent: stock Worker pid %d started %s after connect", cmd.Process.Pid, time.Since(connected))
 
+	exited := make(chan struct{})
 	go func() {
 		for {
 			t, b, err := readFrame(conn)
 			if err != nil {
-				// The shim is gone, and with it the Listener's wait: stop the job.
-				logf("agent: shim connection: %v; stopping the Worker", err)
-				cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck
+				select {
+				case <-exited: // our own close after the exit code went out
+				default:
+					// The shim is gone, and with it the Listener's wait: stop the job.
+					logf("agent: shim connection: %v; stopping the Worker", err)
+					cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck
+				}
 				return
 			}
 			if t == msgSignal {
@@ -299,6 +304,7 @@ func agent() int {
 		}
 	}()
 	_ = cmd.Wait()
+	close(exited)
 	code := cmd.ProcessState.ExitCode()
 	if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		code = 128 + int(ws.Signal())
