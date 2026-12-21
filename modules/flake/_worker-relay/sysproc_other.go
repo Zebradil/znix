@@ -5,3 +5,5 @@ package main
 import "syscall"
 
 func sysProcAttr() *syscall.SysProcAttr { return nil }
+
+func tcpUserTimeout(_, _ string, _ syscall.RawConn) error { return nil }

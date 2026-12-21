@@ -153,6 +153,35 @@ func TestStock(t *testing.T) {
 	}
 }
 
+// The Listener may close its pipes while the relay still writes to them.
+func TestClosedStdout(t *testing.T) {
+	dir := copies(t)
+	relayIn, listenerOut, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	cmd := exec.Command(filepath.Join(dir, "Runner.Worker"), "spawnclient", "3", "4")
+	cmd.ExtraFiles = []*os.File{relayIn, w}
+	cmd.Env = append(os.Environ(), "RELAY_TEST=1", "WORKER_RELAY_MODE=Executor")
+	cmd.Stdout, cmd.Stderr = w, w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	relayIn.Close()
+	w.Close()
+	listenerOut.Write(frame(1, jobBody(time.Now().Unix()+60))) //nolint:errcheck
+	defer listenerOut.Close()
+	cmd.Wait() //nolint:errcheck
+	if cmd.ProcessState.ExitCode() != 1 {
+		t.Errorf("relay %v, want exit 1 after its writes failed", cmd.ProcessState)
+	}
+}
+
 func TestUnknownMode(t *testing.T) {
 	out, code := runRelay(t, []string{"WORKER_RELAY_MODE=Executor"}, frame(1, jobBody(time.Now().Unix()+60)))
 	if code != 1 || !strings.Contains(out, `worker-relay: executor unavailable: unknown WORKER_RELAY_MODE "Executor"`) ||
