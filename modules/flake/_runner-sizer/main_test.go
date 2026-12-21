@@ -305,3 +305,80 @@ func TestDefaultsKeepAppliedLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestServeSize(t *testing.T) {
+	// Three complete runs of ci / check of at most 1 GiB: a 2 GiB recommendation.
+	history := `{"status":"success","data":{"resultType":"matrix","result":[` +
+		`{"metric":{"__name__":"ci_job_memory_working_set_max_bytes","job":"ci / check"},"values":[[1,"1073741824"],[2,"536870912"],[3,"805306368"]]},` +
+		`{"metric":{"__name__":"ci_job_record_complete","job":"ci / check"},"values":[[1,"1"],[2,"1"],[3,"1"]]}]}}`
+	var queries []string
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		queries = append(queries, q)
+		if strings.Contains(q, `repo="zebradil/broken"`) {
+			fmt.Fprint(w, `{"status":"error","error":"boom"}`)
+			return
+		}
+		if strings.Contains(q, `repo="zebradil/proxied"`) {
+			// A proxy's error page carrying a cached success body.
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprint(w, history)
+			return
+		}
+		fmt.Fprint(w, history)
+	}))
+	defer vm.Close()
+	logOut = io.Discard
+	defer func() { logOut = os.Stdout }()
+	defs := &defaults{size: size{memLimit: 4 * gib, memRequest: 3 * gib, cpu: 1}, byRepo: map[string]float64{}}
+	const ok = "/size?repo=Zebradil/Znix&workflow_ref=Zebradil/nix-ci/.github/workflows/ci.yaml@refs/heads/main&job=CI+/+Check"
+	for _, tc := range []struct {
+		name, method, url string
+		apply             bool
+		status            int
+		source            string
+		limit             float64
+		historyError      bool
+	}{
+		{"gate closed", "GET", ok, false, 200, "default", 4 * gib, false},
+		{"gate open", "GET", ok, true, 200, "recommended", 2 * gib, false},
+		{"history error", "GET", strings.Replace(ok, "Znix", "broken", 1), true, 200, "default", 4 * gib, true},
+		{"history HTTP error", "GET", strings.Replace(ok, "Znix", "proxied", 1), true, 200, "default", 4 * gib, true},
+		{"missing job", "GET", "/size?repo=a/b&workflow_ref=w", false, 400, "", 0, false},
+		{"not GET", "POST", ok, false, 405, "", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries = nil
+			s := &sizer{history: vm.URL, hc: vm.Client(), defaults: defs, applyRecommended: tc.apply}
+			w := httptest.NewRecorder()
+			s.serveSize(w, httptest.NewRequest(tc.method, tc.url, nil))
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			if tc.status != 200 {
+				return
+			}
+			var got struct {
+				MemLimit     float64 `json:"memory_limit_bytes"`
+				Source       string
+				HistoryError string `json:"history_error"`
+				Recommended  struct {
+					MemLimit float64 `json:"memory_limit_bytes"`
+					Reason   string
+				}
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Source != tc.source || got.MemLimit != tc.limit || (got.HistoryError != "") != tc.historyError {
+				t.Errorf("got %s", w.Body)
+			}
+			if !tc.historyError && (got.Recommended.MemLimit != 2*gib || got.Recommended.Reason != "history") {
+				t.Errorf("recommendation %+v", got.Recommended)
+			}
+			if len(queries) != 1 || !strings.Contains(queries[0], `workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job=~"ci / check`) {
+				t.Errorf("queries %q", queries)
+			}
+		})
+	}
+}

@@ -7,6 +7,11 @@
 //     termination message with the job key, the OOM verdict and the applied
 //     limit, logs it and writes the ci_job_* samples through vmagent.
 //
+// It also serves GET /size?repo=&workflow_ref=&job= on RUNNER_SIZER_LISTEN for
+// the worker relay, which sizes a job's executor pod with the answer. The answer
+// is the default size, with the recommendation only reported, until
+// RUNNER_SIZER_APPLY_RECOMMENDED opens the predictor gate.
+//
 // Shadow mode of the job-sized-runners project; the rule and the record schema are
 // decided in the KB tickets reserve-high-shrink-on-bind and per-job-runner-metrics.
 package main
@@ -21,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -362,6 +368,9 @@ type sizer struct {
 	runners   map[string]*tracked
 	unsent    []*unsent
 	defaults  *defaults // nil: a job without history gets its runner pod's size
+	// applyRecommended is the predictor gate: until it passes, /size answers
+	// with the default and only reports the recommendation.
+	applyRecommended bool
 }
 
 func (s *sizer) get(name string) *tracked {
@@ -475,6 +484,22 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 	}
 }
 
+// defaultSize is the size of a job of repo without history: the configured
+// default, else own.
+func (s *sizer) defaultSize(repo string, own size) size {
+	if s.defaults != nil {
+		return s.defaults.forRepo(repo)
+	}
+	return own
+}
+
+// recommendFor queries k's history and applies the rule. A failed query
+// recommends def: no history is never a reason to size above the default.
+func (s *sizer) recommendFor(ctx context.Context, k key, def size) (recommendation, error) {
+	exact, legs, err := s.runs(ctx, k) // nil runs on error
+	return recommend(exact, legs, def), err
+}
+
 func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
 	if t.recommended || !t.hasKey || !t.hasPod {
 		return
@@ -482,23 +507,67 @@ func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
 	t.recommended = true
 	line := map[string]any{"event": "recommendation", "pod": name, "repo": t.key.repo, "workflow": t.key.workflow,
 		"job": t.key.job}
-	exact, legs, err := s.runs(ctx, t.key)
-	if err != nil {
-		// No history is never a reason to size above the default: fall back to it.
+	// t.def stays the pod's own size: record falls back to it as the applied limit.
+	def := s.defaultSize(t.key.repo, t.def)
+	var err error
+	if t.rec, err = s.recommendFor(ctx, t.key, def); err != nil {
 		line["history_error"] = err.Error()
 	}
-	// t.def stays the pod's own size: record falls back to it as the applied limit.
-	def := t.def
-	if s.defaults != nil {
-		def = s.defaults.forRepo(t.key.repo)
-	}
-	t.rec = recommend(exact, legs, def)
 	for k, v := range map[string]any{"reason": t.rec.reason, "memory_limit_bytes": t.rec.memLimit,
 		"memory_request_bytes": t.rec.memRequest, "cpu_request": t.rec.cpu, "runs": t.rec.runs,
 		"history_ws_max_bytes": t.rec.histMax, "oom_bump_bytes": t.rec.oomBump,
 		"default_memory_limit_bytes": def.memLimit} {
 		line[k] = v
 	}
+	logf(line)
+}
+
+func sizeFields(z size) map[string]any {
+	return map[string]any{"memory_limit_bytes": z.memLimit, "memory_request_bytes": z.memRequest, "cpu_request": z.cpu}
+}
+
+// serveSize answers the worker relay's GET /size?repo=&workflow_ref=&job= with
+// the size of the job's executor pod. It runs beside the event loop, so it
+// reads only the sizer's fields fixed at start and leaves runners alone.
+func (s *sizer) serveSize(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	start := time.Now()
+	q := r.URL.Query()
+	repo, ref, job := q.Get("repo"), q.Get("workflow_ref"), q.Get("job")
+	if repo == "" || ref == "" || job == "" {
+		http.Error(w, "repo, workflow_ref and job are required", http.StatusBadRequest)
+		return
+	}
+	k := jobKey(repo, ref, job)
+	def := s.defaultSize(k.repo, fallback)
+	rec, err := s.recommendFor(r.Context(), k, def)
+	resp, source := sizeFields(def), "default"
+	if s.applyRecommended && err == nil {
+		resp, source = sizeFields(rec.size), "recommended"
+	}
+	resp["source"] = source
+	recFields := sizeFields(rec.size)
+	recFields["reason"], recFields["runs"] = rec.reason, rec.runs
+	resp["recommended"] = recFields
+	if err != nil {
+		// Still a 200: the default is what a job without history gets anyway.
+		resp["history_error"] = err.Error()
+	}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		// A 500 sends the relay to its fallback instead of an empty 200.
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		resp["encode_error"] = err.Error()
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
+	}
+	line := map[string]any{"event": "size-lookup", "repo": k.repo, "workflow": k.workflow, "job": k.job,
+		"duration_ms": time.Since(start).Milliseconds()}
+	maps.Copy(line, resp)
 	logf(line)
 }
 
@@ -516,6 +585,9 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, nil, fmt.Errorf("query: HTTP %s", resp.Status)
+	}
 	var body struct {
 		Status string
 		Error  string
@@ -542,7 +614,8 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 			ts, _ := v[0].(float64)
 			str, _ := v[1].(string)
 			val, err := strconv.ParseFloat(str, 64)
-			if err != nil {
+			// ParseFloat accepts "NaN" and "Inf"; neither is a usable sample.
+			if err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
 				continue
 			}
 			i := id{series.Metric["job"], ts}
@@ -720,20 +793,32 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	apply, err := strconv.ParseBool(env("RUNNER_SIZER_APPLY_RECOMMENDED", "false"))
+	if err != nil {
+		log.Fatalf("RUNNER_SIZER_APPLY_RECOMMENDED: %v", err)
+	}
 	s := &sizer{
-		defaults:  defs,
-		history:   env("RUNNER_SIZER_HISTORY_URL", "http://vmselect-vmks-long.vmks.svc:8481/select/0/prometheus"),
-		importURL: os.Getenv("RUNNER_SIZER_IMPORT_URL"),
-		hc:        &http.Client{},
-		runners:   map[string]*tracked{},
+		defaults:         defs,
+		applyRecommended: apply,
+		history:          env("RUNNER_SIZER_HISTORY_URL", "http://vmselect-vmks-long.vmks.svc:8481/select/0/prometheus"),
+		importURL:        os.Getenv("RUNNER_SIZER_IMPORT_URL"),
+		hc:               &http.Client{},
+		runners:          map[string]*tracked{},
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/size", s.serveSize)
+	// WriteTimeout covers the history query's own 10 s timeout; ReadTimeout
+	// bounds a request body that never arrives.
+	srv := &http.Server{Addr: env("RUNNER_SIZER_LISTEN", ":8080"), Handler: mux,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute}
+	go func() { log.Fatal(srv.ListenAndServe()) }()
 	events := make(chan event)
 	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
 	go k.watch(ctx, "runner", "/apis/actions.github.com/v1alpha1/namespaces/"+ns+"/ephemeralrunners", events)
 	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL,
-		"configured_defaults": defs != nil})
+		"configured_defaults": defs != nil, "listen": srv.Addr, "apply_recommended": apply})
 	tick := time.NewTicker(retryEvery)
 	defer tick.Stop()
 	for {
