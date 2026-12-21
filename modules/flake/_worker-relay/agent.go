@@ -58,6 +58,10 @@ func envDuration(name string, def time.Duration) time.Duration {
 	return def
 }
 
+// maxOutput caps the Worker output the relay passes on: the Listener keeps
+// all of it in memory (actions/runner JobDispatcher.cs).
+const maxOutput = 1 << 20
+
 // keepAlive lets either side notice an idle peer that vanished (a node or
 // network failure) within about 30 s instead of the kernel's two hours.
 var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3}
@@ -202,19 +206,32 @@ func relay(conn net.Conn, listener <-chan pipeFrame, early []pipeFrame, runnerFi
 			writeFrame(conn, msgSignal, []byte(strconv.Itoa(int(s.(syscall.Signal))))) //nolint:errcheck
 		}
 	}()
+	forwarded, truncated := 0, false
 	for {
 		t, b, err := readFrame(conn)
 		if err != nil {
 			return fail(start, "connection lost: %v", err)
 		}
 		switch t {
-		case msgStdout:
-			os.Stdout.Write(b) //nolint:errcheck
-		case msgStderr:
-			os.Stderr.Write(b) //nolint:errcheck
+		case msgStdout, msgStderr:
+			if truncated {
+				continue
+			}
+			w := os.Stdout
+			if t == msgStderr {
+				w = os.Stderr
+			}
+			keep := min(len(b), maxOutput-forwarded)
+			w.Write(b[:keep]) //nolint:errcheck
+			forwarded += keep
+			if keep < len(b) {
+				truncated = true
+				fmt.Printf("\nworker-relay: output past %d bytes dropped\n", maxOutput)
+			}
 		case msgExit:
+			// os.Exit keeps the low 8 bits, which would turn 356 into 100.
 			code, err := strconv.Atoi(string(b))
-			if err != nil {
+			if err != nil || code < 0 || code > 255 {
 				return fail(start, "bad exit code from the agent")
 			}
 			logf("remote Worker exited %d after %s", code, time.Since(start))

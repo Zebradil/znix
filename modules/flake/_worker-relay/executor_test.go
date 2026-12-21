@@ -283,6 +283,58 @@ func TestAcceptAgentOversizedHello(t *testing.T) {
 	}
 }
 
+// relayTo runs relay against an in-memory agent that answers the job with
+// frames, and returns the exit code and what the relay wrote to stdout and
+// stderr.
+func relayTo(t *testing.T, frames ...[]byte) (int, string) {
+	t.Helper()
+	conn, agentEnd := net.Pipe()
+	go func() {
+		defer agentEnd.Close()
+		readFrame(agentEnd) //nolint:errcheck // setup
+		readFrame(agentEnd) //nolint:errcheck // job
+		for _, f := range frames {
+			if _, err := agentEnd.Write(f); err != nil {
+				return
+			}
+		}
+	}()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = w, w
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	out := make(chan string)
+	go func() { b, _ := io.ReadAll(r); out <- string(b) }()
+	listener := make(chan pipeFrame)
+	close(listener)
+	code := relay(conn, listener, nil, nil, newJobRequest, nil, time.Now())
+	w.Close()
+	return code, <-out
+}
+
+func TestRelayExitCodeRange(t *testing.T) {
+	if code, out := relayTo(t, frame(msgExit, []byte("356"))); code != 1 || !strings.Contains(out, "bad exit code") {
+		t.Errorf("exit %d; output:\n%s", code, out)
+	}
+}
+
+func TestRelayOutputCap(t *testing.T) {
+	chunk := bytes.Repeat([]byte("x"), 64<<10)
+	var frames [][]byte
+	for i := range 20 {
+		frames = append(frames, frame(msgStdout+int32(i%2), chunk))
+	}
+	frames = append(frames, frame(msgStdout, []byte("late")), frame(msgExit, []byte("100")))
+	code, out := relayTo(t, frames...)
+	if code != 100 || strings.Count(out, "x") != maxOutput ||
+		!strings.HasSuffix(out, fmt.Sprintf("\nworker-relay: output past %d bytes dropped\n", maxOutput)) {
+		t.Errorf("exit %d, %d bytes of output ending %q", code, len(out), out[max(0, len(out)-80):])
+	}
+}
+
 type createdPod struct {
 	Spec struct {
 		Containers []struct {
