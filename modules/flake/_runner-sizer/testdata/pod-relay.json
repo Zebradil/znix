@@ -1,0 +1,48 @@
+{
+  "metadata": {
+    "name": "homelab-znix-runner-r7k2p"
+  },
+  "spec": {
+    "containers": [
+      {
+        "name": "runner",
+        "env": [
+          {"name": "WORKER_RELAY_MODE", "value": "executor"}
+        ],
+        "resources": {
+          "limits": {
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "100m",
+            "memory": "128Mi"
+          }
+        }
+      }
+    ]
+  },
+  "status": {
+    "containerStatuses": [
+      {
+        "name": "runner",
+        "state": {
+          "terminated": {
+            "exitCode": 0,
+            "finishedAt": "2026-12-21T02:33:10Z",
+            "reason": "Completed",
+            "startedAt": "2026-12-21T02:32:25Z"
+          }
+        },
+        "resources": {
+          "limits": {
+            "memory": "256Mi"
+          },
+          "requests": {
+            "cpu": "100m",
+            "memory": "128Mi"
+          }
+        }
+      }
+    ]
+  }
+}
