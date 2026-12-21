@@ -203,7 +203,9 @@ func main() {
 	}
 	survivePipes()
 	// Container stderr of PID 1 keeps the relay's log in `kubectl logs`; the
-	// Listener drops a valid Worker's output. It goes first: MultiWriter stops
+	// Listener drops a valid Worker's output. PID 1 is the runner container's
+	// entrypoint only without shareProcessNamespace, which relay pods do not set:
+	// job-meter, which needs it, runs in the executor. It goes first: MultiWriter stops
 	// at the first failed write, and the Listener may close stderr early.
 	if f, err := os.OpenFile("/proc/1/fd/2", os.O_WRONLY|os.O_APPEND, 0); err == nil {
 		logSink = io.MultiWriter(f, os.Stderr)
