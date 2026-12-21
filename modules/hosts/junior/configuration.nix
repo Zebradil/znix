@@ -136,9 +136,11 @@
           "--kube-controller-manager-arg=bind-address=${ip}"
           "--kube-scheduler-arg=bind-address=${ip}"
           # The control plane runs in the k3s process beside the pods on this
-          # 4-CPU/8-GiB node; reserving room for it keeps scheduled workloads
-          # (CI runner pods included) from starving the apiserver.
-          "--kubelet-arg=kube-reserved=cpu=500m,memory=1Gi"
+          # 4-CPU/8-GiB node, and the kubelet caps the kubepods cgroup at
+          # capacity minus these reservations. k3s-server alone holds about
+          # 2.3 GiB resident; with less reserved, pods filling their cap push
+          # it into reclaim and stall the apiserver.
+          "--kubelet-arg=kube-reserved=cpu=500m,memory=2560Mi"
           "--kubelet-arg=system-reserved=cpu=250m,memory=512Mi"
         ];
       };
