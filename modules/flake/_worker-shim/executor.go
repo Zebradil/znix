@@ -253,7 +253,8 @@ type podStatus struct {
 }
 
 var fatalWaiting = map[string]bool{
-	"ErrImagePull": true, "ImagePullBackOff": true, "InvalidImageName": true,
+	// ErrImagePull is left out: the kubelet retries it, and ImagePullBackOff follows if it persists.
+	"ImagePullBackOff": true, "InvalidImageName": true,
 	"CreateContainerConfigError": true, "CreateContainerError": true,
 }
 
