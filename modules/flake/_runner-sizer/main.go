@@ -7,6 +7,15 @@
 //     termination message with the job key, the OOM verdict and the applied
 //     limit, logs it and writes the ci_job_* samples through vmagent.
 //
+// In a scale set switched to the worker relay, the runner pod's runner
+// container (env WORKER_RELAY_MODE=executor) runs only the Listener and the
+// relay; the job runs in an executor pod, labelled
+// app.kubernetes.io/name=worker-relay-executor and owned by the runner pod.
+// Such a relay pod is recorded from its executor alone: the job-meter record,
+// the OOM verdict and the applied limit of the executor container, once the
+// executor ended or was deleted. A deleted relay pod whose executor's final
+// state never shows is recorded incomplete forgetAfter later.
+//
 // It also serves GET /size?repo=&workflow_ref=&job= on RUNNER_SIZER_LISTEN for
 // the worker relay, which sizes a job's executor pod with the answer. The answer
 // is the default size, with the recommendation only reported, until
@@ -42,7 +51,9 @@ const (
 	saDir        = "/var/run/secrets/kubernetes.io/serviceaccount"
 	historyRange = "30d"
 	// forgetAfter is also how long a pod that ended before ARC's JobStarted waits
-	// for its job key.
+	// for its job key, and how long a deleted relay pod waits for its executor's
+	// final state: GC deletes the executor right after the runner pod, so its
+	// DELETED event comes within its grace period.
 	forgetAfter = 10 * time.Minute
 	// A runner with no event for staleAfter is forgotten: its pod vanished during a
 	// watch gap, so no DELETED event will come. GitHub ends a job after 6 hours.
@@ -181,7 +192,7 @@ func (k *kube) get(ctx context.Context, path string) (*http.Response, error) {
 }
 
 type event struct {
-	kind, typ string // kind: pod or runner
+	kind, typ string // kind: pod, executor or runner
 	obj       json.RawMessage
 }
 
@@ -279,11 +290,15 @@ type containerStatus struct {
 }
 
 type pod struct {
-	Metadata struct{ Name string }
-	Spec     struct {
+	Metadata struct {
+		Name            string
+		OwnerReferences []struct{ Kind, Name string }
+	}
+	Spec struct {
 		Containers []struct {
 			Name      string
 			Resources resources
+			Env       []struct{ Name, Value string }
 		}
 	}
 	Status struct{ ContainerStatuses, InitContainerStatuses []containerStatus }
@@ -350,6 +365,8 @@ type tracked struct {
 	recorded    bool
 	final       *pod // the pod once it ended or was deleted, kept until it is recorded
 	deletedAt   time.Time
+	relay       bool // the job runs in an executor pod, recorded from exec
+	exec        *pod // the executor once it ended or was deleted
 }
 
 // unsent is an import that failed, kept for a retry.
@@ -384,7 +401,7 @@ func (s *sizer) get(name string) *tracked {
 }
 
 // housekeep retries failed imports and forgets runners deleted forgetAfter ago,
-// recording a pod that never got its job key first.
+// recording a pod that never got its job key or its executor first.
 func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 	var keep []*unsent
 	failed := false
@@ -416,21 +433,37 @@ func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 	s.unsent = keep
 	for name, t := range s.runners {
 		if (!t.deletedAt.IsZero() && now.Sub(t.deletedAt) > forgetAfter) || now.Sub(t.seenAt) > staleAfter {
-			s.maybeRecord(ctx, t, true)
+			s.maybeRecord(ctx, name, t, true)
 			delete(s.runners, name)
 		}
 	}
 }
 
 // maybeRecord records the pod's final state once, as soon as its job key is
-// known; force records it without one.
-func (s *sizer) maybeRecord(ctx context.Context, t *tracked, force bool) {
-	if t.recorded || t.final == nil || (!t.hasKey && !force) {
+// known; force records it without one. A relay pod is recorded from its
+// executor's final state; force records a deleted one without it.
+func (s *sizer) maybeRecord(ctx context.Context, name string, t *tracked, force bool) {
+	if t.recorded || (!t.hasKey && !force) {
 		return
 	}
-	p := t.final
-	s.record(ctx, p, t, status(p.Status.ContainerStatuses, "runner"), status(p.Status.InitContainerStatuses, "job-meter"))
+	p, main := t.final, "runner"
+	if t.relay {
+		p, main = t.exec, "executor"
+		if p == nil && force && t.final != nil {
+			p = &pod{} // no executor status: an incomplete record
+		}
+	}
+	if p == nil {
+		return
+	}
+	s.record(ctx, name, t, status(p.Status.ContainerStatuses, main), status(p.Status.InitContainerStatuses, "job-meter"))
 	t.recorded = true
+}
+
+// ended reports whether the pod's main container and its job-meter both terminated.
+func ended(p *pod, main string) bool {
+	c, meter := status(p.Status.ContainerStatuses, main), status(p.Status.InitContainerStatuses, "job-meter")
+	return c != nil && c.State.Terminated != nil && meter != nil && meter.State.Terminated != nil
 }
 
 func (s *sizer) handle(ctx context.Context, ev event) {
@@ -448,7 +481,7 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 		}
 		s.maybeRecommend(ctx, er.Metadata.Name, t)
 		// The job fields can arrive after the pod ended (seen for jobs of a few seconds).
-		s.maybeRecord(ctx, t, false)
+		s.maybeRecord(ctx, er.Metadata.Name, t, false)
 	case "pod":
 		var p pod
 		if json.Unmarshal(ev.obj, &p) != nil {
@@ -457,6 +490,14 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 		t := s.get(p.Metadata.Name)
 		for _, c := range p.Spec.Containers {
 			if c.Name == "runner" && !t.hasPod {
+				for _, e := range c.Env {
+					t.relay = t.relay || (e.Name == "WORKER_RELAY_MODE" && e.Value == "executor")
+				}
+				t.hasPod = true
+				if t.relay {
+					// The runner container is the Listener's size, not the job's: keep fallback.
+					continue
+				}
 				t.def = fallback
 				if v, err := parseQuantity(c.Resources.Limits["memory"]); err == nil {
 					t.def.memLimit = v
@@ -467,20 +508,40 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 				if v, err := parseQuantity(c.Resources.Requests["cpu"]); err == nil {
 					t.def.cpu = v
 				}
-				t.hasPod = true
 			}
 		}
 		s.maybeRecommend(ctx, p.Metadata.Name, t)
-		runner := status(p.Status.ContainerStatuses, "runner")
-		meter := status(p.Status.InitContainerStatuses, "job-meter")
-		ended := runner != nil && runner.State.Terminated != nil && meter != nil && meter.State.Terminated != nil
-		if ended || ev.typ == "DELETED" {
+		if ended(&p, "runner") || ev.typ == "DELETED" {
 			t.final = &p
 		}
 		if ev.typ == "DELETED" {
 			t.deletedAt = now
 		}
-		s.maybeRecord(ctx, t, false)
+		s.maybeRecord(ctx, p.Metadata.Name, t, false)
+	case "executor":
+		var p pod
+		if json.Unmarshal(ev.obj, &p) != nil {
+			return
+		}
+		// The owner reference names the runner pod in full; the label may be truncated.
+		var name string
+		for _, o := range p.Metadata.OwnerReferences {
+			if o.Kind == "Pod" {
+				name = o.Name
+			}
+		}
+		if name == "" {
+			return
+		}
+		t := s.get(name)
+		t.relay = true
+		s.maybeRecommend(ctx, name, t)
+		// GC can delete the executor before its job-meter's status update is seen:
+		// the DELETED event carries the last status.
+		if ended(&p, "executor") || ev.typ == "DELETED" {
+			t.exec = &p
+		}
+		s.maybeRecord(ctx, name, t, false)
 	}
 }
 
@@ -501,7 +562,8 @@ func (s *sizer) recommendFor(ctx context.Context, k key, def size) (recommendati
 }
 
 func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
-	if t.recommended || !t.hasKey || !t.hasPod {
+	// A relay pod's default size never comes from its pod, so it needs none.
+	if t.recommended || !t.hasKey || (!t.hasPod && !t.relay) {
 		return
 	}
 	t.recommended = true
@@ -638,8 +700,10 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 	return exact, legs, nil
 }
 
-func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *containerStatus) {
-	line := map[string]any{"event": "record", "pod": p.Metadata.Name}
+// record joins t's job key with runner, the status of the container the job ran
+// in, and meter, the job-meter status beside it; either may be nil.
+func (s *sizer) record(ctx context.Context, name string, t *tracked, runner, meter *containerStatus) {
+	line := map[string]any{"event": "record", "pod": name}
 	var m meterRecord
 	// A record without samples means job-meter never found the runner's cgroup.
 	complete := meter != nil && meter.State.Terminated != nil &&
@@ -804,6 +868,7 @@ func main() {
 	go func() { log.Fatal(srv.ListenAndServe()) }()
 	events := make(chan event)
 	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
+	go k.watch(ctx, "executor", "/api/v1/namespaces/"+ns+"/pods?labelSelector=app.kubernetes.io%2Fname%3Dworker-relay-executor", events)
 	go k.watch(ctx, "runner", "/apis/actions.github.com/v1alpha1/namespaces/"+ns+"/ephemeralrunners", events)
 	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL,
 		"configured_defaults": defs != nil, "listen": srv.Addr, "apply_recommended": apply})
