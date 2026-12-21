@@ -1,14 +1,19 @@
 package main
 
-// Remote Worker over TCP. WORKER_SHIM_MODE=agent makes the shim hand the job
-// to `Runner.Worker agent`, which runs the stock Worker elsewhere (a native
-// sidecar for now, a pod created after acquire later) and streams its output
-// and exit code back. Frames on the TCP connection use the pipe framing: the
-// Listener's types 1 to 4 pass through unchanged, the types below are ours.
+// Remote Worker. WORKER_SHIM_MODE=agent hands the job to `Runner.Worker agent`
+// in a native sidecar over loopback TCP; WORKER_SHIM_MODE=executor hands it to
+// the same agent in a pod the shim creates (executor.go), over TLS. The agent
+// runs the stock Worker and streams its output and exit code back. Frames on
+// the connection use the pipe framing: the Listener's types 1 to 4 pass
+// through unchanged, the types below are ours.
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -47,14 +52,32 @@ func env(name, def string) string {
 	return def
 }
 
+func envDuration(name string, def time.Duration) time.Duration {
+	if d, err := time.ParseDuration(os.Getenv(name)); err == nil {
+		return d
+	}
+	return def
+}
+
 func agentAddr() string { return env("WORKER_SHIM_LISTEN", "127.0.0.1:7171") }
 func tokenFile() string { return env("WORKER_SHIM_TOKEN_FILE", "/run/worker-shim/token") }
-func agentWait() time.Duration {
-	d, err := time.ParseDuration(env("WORKER_SHIM_AGENT_TIMEOUT", "60s"))
+
+// keepAlive lets either side notice an idle peer that vanished (a node or
+// network failure) within about 30 s instead of the kernel's two hours.
+var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3}
+
+func listen(addr string) (*net.TCPListener, error) {
+	ln, err := (&net.ListenConfig{KeepAliveConfig: keepAlive}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
-		return 60 * time.Second
+		return nil, err
 	}
-	return d
+	return ln.(*net.TCPListener), nil
+}
+
+func newToken() string {
+	var raw [32]byte
+	rand.Read(raw[:]) //nolint:errcheck // never fails on Linux
+	return hex.EncodeToString(raw[:])
 }
 
 // shimEnv is the environment the Worker would get, without the runner's
@@ -69,45 +92,30 @@ func shimEnv() []string {
 	return out
 }
 
-// toAgent hands the job to the first agent that presents the token and relays
-// until the Worker exits. Its output reaches GitHub as the failure annotation
-// when the exit code is outside 100..105, so it never prints the token or env.
-func toAgent(in *os.File, typ int32, body []byte, start time.Time) int {
-	fail := func(format string, args ...any) int {
-		fmt.Printf("worker-shim: executor unavailable: "+format+"\n", args...)
-		logf("agent mode failed after %s: "+format, append([]any{time.Since(start)}, args...)...)
-		return 1
-	}
-	runnerFile, err := os.ReadFile(filepath.Join(os.Getenv("RUNNER_ROOT"), ".runner"))
-	if err != nil {
-		return fail("read .runner: %v", err)
-	}
-	ln, err := net.Listen("tcp", agentAddr())
-	if err != nil {
-		return fail("listen: %v", err)
-	}
-	defer ln.Close()
-	var raw [32]byte
-	rand.Read(raw[:]) //nolint:errcheck // never fails on Linux
-	token := hex.EncodeToString(raw[:])
-	// shortcut: the token travels through a volume shared with the sidecar
-	// agent; a broker hands it to an executor pod in the next spike step.
-	tf := tokenFile()
-	if err := os.WriteFile(tf+".tmp", []byte(token), 0o600); err != nil {
-		return fail("write token: %v", err)
-	}
-	if err := os.Rename(tf+".tmp", tf); err != nil {
-		return fail("write token: %v", err)
-	}
-	defer os.Remove(tf)
+// fail reports a job that cannot reach a Worker. The Listener posts this
+// process's output as the failure annotation when the exit code is outside
+// 100..105, so nothing on this path may carry the token, the pin, env values
+// or a pod spec.
+func fail(start time.Time, format string, args ...any) int {
+	fmt.Printf("worker-shim: executor unavailable: "+format+"\n", args...)
+	logf("executor unavailable after %s: "+format, append([]any{time.Since(start)}, args...)...)
+	return 1
+}
 
-	ln.(*net.TCPListener).SetDeadline(start.Add(agentWait())) //nolint:errcheck
-	var conn net.Conn
-	for conn == nil {
+// acceptAgent returns the first connection that presents the token and closes
+// ln. wrap, when set, layers TLS over each accepted connection.
+func acceptAgent(ln *net.TCPListener, wrap func(net.Conn) net.Conn, token string, deadline time.Time) (net.Conn, error) {
+	defer ln.Close()
+	ln.SetDeadline(deadline) //nolint:errcheck
+	for {
 		c, err := ln.Accept()
 		if err != nil {
-			return fail("no agent within %s: %v", agentWait(), err)
+			return nil, err
 		}
+		if wrap != nil {
+			c = wrap(c)
+		}
+		// Also bounds the TLS handshake, which runs inside the first read.
 		c.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
 		t, b, err := readFrame(c)
 		if err != nil || t != msgHello || subtle.ConstantTimeCompare(b, []byte(token)) != 1 {
@@ -116,19 +124,54 @@ func toAgent(in *os.File, typ int32, body []byte, start time.Time) int {
 			continue
 		}
 		c.SetReadDeadline(time.Time{}) //nolint:errcheck
-		conn = c
+		return c, nil
 	}
-	ln.Close()
+}
+
+// toAgent hands the job to the sidecar agent, which finds the token in a
+// volume both containers mount.
+func toAgent(in *os.File, typ int32, body []byte, start time.Time) int {
+	runnerFile, err := os.ReadFile(filepath.Join(os.Getenv("RUNNER_ROOT"), ".runner"))
+	if err != nil {
+		return fail(start, "read .runner: %v", err)
+	}
+	ln, err := listen(agentAddr())
+	if err != nil {
+		return fail(start, "listen: %v", err)
+	}
+	token := newToken()
+	tf := tokenFile()
+	if err := os.WriteFile(tf+".tmp", []byte(token), 0o600); err != nil {
+		ln.Close()
+		return fail(start, "write token: %v", err)
+	}
+	if err := os.Rename(tf+".tmp", tf); err != nil {
+		ln.Close()
+		return fail(start, "write token: %v", err)
+	}
+	defer os.Remove(tf)
+	wait := envDuration("WORKER_SHIM_AGENT_TIMEOUT", 60*time.Second)
+	conn, err := acceptAgent(ln, nil, token, start.Add(wait))
+	if err != nil {
+		return fail(start, "no agent within %s: %v", wait, err)
+	}
 	os.Remove(tf)
+	return relay(conn, in, runnerFile, typ, body, start)
+}
+
+// relay sends the setup and the job to a connected agent and relays until the
+// remote Worker exits. Everything from the agent is untrusted: unknown frame
+// types are dropped.
+func relay(conn net.Conn, in *os.File, runnerFile []byte, typ int32, body []byte, start time.Time) int {
 	defer conn.Close()
 	logf("agent %s connected after %s", conn.RemoteAddr(), time.Since(start))
 
 	s, _ := json.Marshal(setup{Env: shimEnv(), Runner: runnerFile})
 	if err := writeFrame(conn, msgSetup, s); err != nil {
-		return fail("send setup: %v", err)
+		return fail(start, "send setup: %v", err)
 	}
 	if err := writeFrame(conn, typ, body); err != nil {
-		return fail("send job: %v", err)
+		return fail(start, "send job: %v", err)
 	}
 	go func() {
 		for {
@@ -154,7 +197,7 @@ func toAgent(in *os.File, typ int32, body []byte, start time.Time) int {
 	for {
 		t, b, err := readFrame(conn)
 		if err != nil {
-			return fail("connection lost: %v", err)
+			return fail(start, "connection lost: %v", err)
 		}
 		switch t {
 		case msgStdout:
@@ -164,7 +207,7 @@ func toAgent(in *os.File, typ int32, body []byte, start time.Time) int {
 		case msgExit:
 			code, err := strconv.Atoi(string(b))
 			if err != nil {
-				return fail("bad exit code %q", b)
+				return fail(start, "bad exit code from the agent")
 			}
 			logf("remote Worker exited %d after %s", code, time.Since(start))
 			return code
@@ -185,9 +228,55 @@ func (f frameWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// agent serves one job: it waits for the shim's token, connects, and runs the
-// stock Worker next to this binary under its own RUNNER_ROOT.
-func agent() int {
+var errPin = errors.New("shim certificate does not match WORKER_SHIM_PIN")
+
+// dialPinned dials the shim over TLS and trusts only the certificate whose
+// SHA-256 is pin: the shim makes a self-signed one per job and passes its pin
+// in the executor pod's env. It retries while the shim is unreachable, for up
+// to wait, but not after a pin mismatch.
+func dialPinned(addr, pin string, wait time.Duration) (net.Conn, error) {
+	cfg := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		InsecureSkipVerify: true, //nolint:gosec // VerifyPeerCertificate checks the pin instead
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 {
+				return errPin
+			}
+			sum := sha256.Sum256(raw[0])
+			if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(sum[:])), []byte(pin)) != 1 {
+				return errPin
+			}
+			return nil
+		},
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second, KeepAliveConfig: keepAlive}
+	deadline := time.Now().Add(wait)
+	backoff := 50 * time.Millisecond
+	for {
+		conn, err := tls.DialWithDialer(d, "tcp", addr, cfg)
+		if err == nil {
+			return conn, nil
+		}
+		if errors.Is(err, errPin) || time.Now().Add(backoff).After(deadline) {
+			return nil, err
+		}
+		time.Sleep(backoff)
+		backoff = min(2*backoff, time.Second)
+	}
+}
+
+// dialShim connects to the shim and returns the token to present: in an
+// executor pod both come from the env, in the sidecar the token comes from the
+// file the shim writes after acquiring a job.
+func dialShim() (net.Conn, []byte, error) {
+	if addr := os.Getenv("WORKER_SHIM_CONNECT"); addr != "" {
+		token, pin := os.Getenv("WORKER_SHIM_TOKEN"), os.Getenv("WORKER_SHIM_PIN")
+		if token == "" || pin == "" {
+			return nil, nil, errors.New("WORKER_SHIM_TOKEN or WORKER_SHIM_PIN unset")
+		}
+		conn, err := dialPinned(addr, pin, 60*time.Second)
+		return conn, []byte(token), err
+	}
 	start := time.Now()
 	var token []byte
 	for {
@@ -199,20 +288,30 @@ func agent() int {
 		time.Sleep(20 * time.Millisecond)
 	}
 	logf("agent: token found after %s", time.Since(start))
-	var conn net.Conn
+	d := &net.Dialer{KeepAliveConfig: keepAlive}
 	var err error
 	for i := 0; i < 100; i++ {
-		if conn, err = net.Dial("tcp", agentAddr()); err == nil {
-			break
+		var conn net.Conn
+		if conn, err = d.Dial("tcp", agentAddr()); err == nil {
+			return conn, token, nil
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return nil, nil, err
+}
+
+// agent serves one job: it connects to the shim and runs the stock Worker next
+// to this binary under its own RUNNER_ROOT.
+func agent() int {
+	start := time.Now()
+	conn, token, err := dialShim()
 	if err != nil {
 		logf("agent: connect: %v", err)
 		return 1
 	}
 	defer conn.Close()
 	connected := time.Now()
+	logf("agent: connected after %s", connected.Sub(start))
 	if err := writeFrame(conn, msgHello, token); err != nil {
 		logf("agent: hello: %v", err)
 		return 1

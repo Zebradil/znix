@@ -8,7 +8,8 @@
 // lifetime (never the token). WORKER_SHIM_MODE=fail-fast instead exits 1 right
 // after reading the job, which makes the Listener fail the job at once with
 // this program's output as the error. WORKER_SHIM_MODE=agent hands the job to
-// a remote agent over TCP (agent.go).
+// an agent in a sidecar (agent.go), WORKER_SHIM_MODE=executor to an agent in a
+// pod the shim creates (executor.go).
 package main
 
 import (
@@ -177,8 +178,11 @@ func main() {
 		logf("fail-fast exit after %s", time.Since(start))
 		os.Exit(1)
 	}
-	if os.Getenv("WORKER_SHIM_MODE") == "agent" {
+	switch os.Getenv("WORKER_SHIM_MODE") {
+	case "agent":
 		os.Exit(toAgent(in, typ, body, start))
+	case "executor":
+		os.Exit(toExecutor(in, typ, body, start))
 	}
 
 	exe, err := os.Executable()
