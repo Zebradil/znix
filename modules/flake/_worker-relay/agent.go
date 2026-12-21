@@ -66,6 +66,10 @@ const maxOutput = 1 << 20
 // network failure) within about 30 s instead of the kernel's two hours.
 var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 15 * time.Second, Interval: 5 * time.Second, Count: 3}
 
+// userTimeout does the same for a peer that stops acknowledging writes (Linux
+// only, sysproc_linux.go).
+const userTimeout = 30 * time.Second
+
 func listen(addr string) (*net.TCPListener, error) {
 	ln, err := (&net.ListenConfig{KeepAliveConfig: keepAlive}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
@@ -171,6 +175,13 @@ func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline ti
 			t, b, err := readFrameMax(tc, maxHello)
 			if err == nil && t == msgHello && subtle.ConstantTimeCompare(b, []byte(token)) == 1 {
 				tc.SetDeadline(deadline) //nolint:errcheck
+				rc, err := c.(*net.TCPConn).SyscallConn()
+				if err == nil {
+					err = tcpUserTimeout("", "", rc)
+				}
+				if err != nil {
+					logf("agent connection: TCP_USER_TIMEOUT: %v", err)
+				}
 				select {
 				case won <- tc:
 					ln.Close() // ends the Accept the loop waits in
@@ -293,7 +304,7 @@ func dialPinned(addr, pin string, wait time.Duration) (net.Conn, error) {
 			return nil
 		},
 	}
-	d := &net.Dialer{Timeout: 5 * time.Second, KeepAliveConfig: keepAlive}
+	d := &net.Dialer{Timeout: 5 * time.Second, KeepAliveConfig: keepAlive, Control: tcpUserTimeout}
 	deadline := time.Now().Add(wait)
 	backoff := 50 * time.Millisecond
 	for {
