@@ -233,3 +233,36 @@ func TestRetriesStopAtFirstFailure(t *testing.T) {
 		t.Errorf("%d attempts, %d unsent; want 1 and 3", attempts, len(s.unsent))
 	}
 }
+
+func TestParseDefaults(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if d, err := parseDefaults(env(nil)); d != nil || err != nil {
+		t.Fatalf("unset: got %+v, %v; want nil, nil", d, err)
+	}
+	d, err := parseDefaults(env(map[string]string{
+		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT":         "4Gi",
+		"RUNNER_SIZER_DEFAULT_CPU":                  "500m",
+		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "Zebradil/znix=10Gi, zebradil/kasha=2Gi",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.forRepo("zebradil/sito"); got != (size{memLimit: 4 * gib, memRequest: 3 * gib, cpu: 0.5}) {
+		t.Errorf("sito: %+v", got)
+	}
+	if got := d.forRepo("zebradil/znix").memLimit; got != 10*gib {
+		t.Errorf("znix limit %v, want 10Gi", got)
+	}
+	if got := d.forRepo("zebradil/kasha"); got.memLimit != 2*gib || got.memRequest != 2*gib {
+		t.Errorf("kasha: %+v, want limit and request 2Gi", got)
+	}
+	for _, bad := range []map[string]string{
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT": "lots"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "=1Gi"},
+	} {
+		if _, err := parseDefaults(env(bad)); err == nil {
+			t.Errorf("%v: no error", bad)
+		}
+	}
+}

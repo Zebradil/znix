@@ -54,11 +54,67 @@ const (
 	retryBudget = 20 * time.Second
 )
 
-// fallback is the size of a runner pod not yet seen; the template's own size
-// replaces it as soon as the pod is.
 var logOut io.Writer = os.Stdout
 
+// fallback is the size of a runner pod not yet seen; the template's own size
+// replaces it as soon as the pod is, unless defaults are configured.
 var fallback = size{memLimit: 6 * gib, memRequest: 3 * gib, cpu: 1}
+
+// defaults is the configured size of a job without history. It replaces the
+// runner pod's own size, which says nothing about the job once the job runs in
+// an executor pod and the runner pod is small for every job.
+type defaults struct {
+	size   size
+	byRepo map[string]float64 // memory limit by lower-cased owner/repo
+}
+
+func (d *defaults) forRepo(repo string) size {
+	s := d.size
+	if v, ok := d.byRepo[repo]; ok {
+		s.memLimit = v
+	}
+	// A request above the limit is invalid in a pod spec.
+	s.memRequest = min(s.memRequest, s.memLimit)
+	return s
+}
+
+// parseDefaults reads RUNNER_SIZER_DEFAULT_MEMORY_LIMIT, _MEMORY_REQUEST, _CPU
+// (Kubernetes quantities) and _MEMORY_LIMIT_BY_REPO ("owner/repo=10Gi,..."). It
+// returns nil when none is set, which keeps the runner pod's size as default.
+func parseDefaults(getenv func(string) string) (*defaults, error) {
+	const p = "RUNNER_SIZER_DEFAULT_"
+	d := &defaults{size: fallback, byRepo: map[string]float64{}}
+	set := false
+	for _, f := range []struct {
+		name string
+		dst  *float64
+	}{{"MEMORY_LIMIT", &d.size.memLimit}, {"MEMORY_REQUEST", &d.size.memRequest}, {"CPU", &d.size.cpu}} {
+		v := getenv(p + f.name)
+		if v == "" {
+			continue
+		}
+		q, err := parseQuantity(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s%s: %w", p, f.name, err)
+		}
+		*f.dst, set = q, true
+	}
+	if v := getenv(p + "MEMORY_LIMIT_BY_REPO"); v != "" {
+		for _, item := range strings.Split(v, ",") {
+			repo, qty, ok := strings.Cut(strings.TrimSpace(item), "=")
+			q, err := parseQuantity(qty)
+			if !ok || repo == "" || err != nil {
+				return nil, fmt.Errorf("%sMEMORY_LIMIT_BY_REPO: bad item %q", p, item)
+			}
+			d.byRepo[strings.ToLower(repo)] = q
+		}
+		set = true
+	}
+	if !set {
+		return nil, nil
+	}
+	return d, nil
+}
 
 type kube struct {
 	base string
@@ -292,6 +348,7 @@ type sizer struct {
 	hc        *http.Client
 	runners   map[string]*tracked
 	unsent    []*unsent
+	defaults  *defaults // nil: a job without history gets its runner pod's size
 }
 
 func (s *sizer) get(name string) *tracked {
@@ -416,6 +473,9 @@ func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
 	if err != nil {
 		// No history is never a reason to size above the template: fall back to it.
 		line["history_error"] = err.Error()
+	}
+	if s.defaults != nil {
+		t.def = s.defaults.forRepo(t.key.repo)
 	}
 	t.rec = recommend(exact, legs, t.def)
 	for k, v := range map[string]any{"reason": t.rec.reason, "memory_limit_bytes": t.rec.memLimit,
@@ -641,7 +701,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	defs, err := parseDefaults(os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
 	s := &sizer{
+		defaults:  defs,
 		history:   env("RUNNER_SIZER_HISTORY_URL", "http://vmselect-vmks-long.vmks.svc:8481/select/0/prometheus"),
 		importURL: os.Getenv("RUNNER_SIZER_IMPORT_URL"),
 		hc:        &http.Client{},
@@ -652,7 +717,8 @@ func main() {
 	events := make(chan event)
 	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
 	go k.watch(ctx, "runner", "/apis/actions.github.com/v1alpha1/namespaces/"+ns+"/ephemeralrunners", events)
-	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL})
+	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL,
+		"configured_defaults": defs != nil})
 	tick := time.NewTicker(retryEvery)
 	defer tick.Stop()
 	for {
