@@ -13,8 +13,8 @@
 // app.kubernetes.io/name=worker-relay-executor and owned by the runner pod.
 // Such a relay pod is recorded from its executor alone: the job-meter record,
 // the OOM verdict and the applied limit of the executor container, once the
-// executor ended or was deleted. A deleted relay pod whose executor's final
-// state never shows is recorded incomplete forgetAfter later.
+// executor ended or was deleted. A relay pod whose executor's final state never
+// shows is recorded incomplete when it is forgotten.
 //
 // It also serves GET /size?repo=&workflow_ref=&job= on RUNNER_SIZER_LISTEN for
 // the worker relay, which sizes a job's executor pod with the answer. The answer
@@ -442,7 +442,8 @@ func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 
 // maybeRecord records the pod's final state once, as soon as its job key is
 // known; force records it without one. A relay pod is recorded from its
-// executor's final state; force records a deleted one without it.
+// executor's final state; force records one without it once its runner pod was
+// seen, also when the pod's DELETED event was missed.
 func (s *sizer) maybeRecord(ctx context.Context, name string, t *tracked, force bool) {
 	if t.recorded || (!t.hasKey && !force) {
 		return
@@ -450,7 +451,7 @@ func (s *sizer) maybeRecord(ctx context.Context, name string, t *tracked, force 
 	p, main := t.final, "runner"
 	if t.relay {
 		p, main = t.exec, "executor"
-		if p == nil && force && t.final != nil {
+		if p == nil && force && (t.final != nil || t.hasPod) {
 			p = &pod{} // no executor status: an incomplete record
 		}
 	}

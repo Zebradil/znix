@@ -496,3 +496,14 @@ func TestRelayWithoutExecutor(t *testing.T) {
 	wantImport(t, imported, 1, "ci_job_record_complete"+ciCheck+" 0 ", "ci_job_memory_limit_bytes"+ciCheck+" 6442450944 ",
 		"ci_job_oom_killed"+ciCheck+" 0 ")
 }
+
+// TestStaleRelayWithoutExecutor: a relay pod whose job never reached an
+// executor and whose DELETED event was missed still gets one incomplete record.
+func TestStaleRelayWithoutExecutor(t *testing.T) {
+	s, imported := replay(t, nil, runnerEvent(t, relay), event{"pod", "MODIFIED", fixture(t, "pod-relay.json")})
+	s.housekeep(context.Background(), time.Now().Add(staleAfter+time.Second))
+	wantImport(t, imported, 1, "ci_job_record_complete"+ciCheck+" 0 ")
+	if len(s.runners) != 0 {
+		t.Errorf("%d runners left", len(s.runners))
+	}
+}
