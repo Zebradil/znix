@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"syscall"
@@ -183,18 +184,28 @@ func execStock() {
 	os.Exit(1)
 }
 
+// survivePipes makes a write to a closed stdout or stderr fail with EPIPE:
+// otherwise the Go runtime kills the process with SIGPIPE, and with it the
+// relay connection and the job, when the Listener closes its end early. The
+// handler does not survive exec, so the Worker and job processes keep the
+// default SIGPIPE.
+func survivePipes() { signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE) }
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "agent" {
+		survivePipes()
 		os.Exit(agent())
 	}
 	mode := os.Getenv("WORKER_RELAY_MODE")
 	if mode == "" {
 		execStock()
 	}
+	survivePipes()
 	// Container stderr of PID 1 keeps the relay's log in `kubectl logs`; the
-	// Listener drops a valid Worker's output.
+	// Listener drops a valid Worker's output. It goes first: MultiWriter stops
+	// at the first failed write, and the Listener may close stderr early.
 	if f, err := os.OpenFile("/proc/1/fd/2", os.O_WRONLY|os.O_APPEND, 0); err == nil {
-		logSink = io.MultiWriter(os.Stderr, f)
+		logSink = io.MultiWriter(f, os.Stderr)
 	}
 	if len(os.Args) != 4 || os.Args[1] != "spawnclient" {
 		fmt.Println("worker-relay: usage: Runner.Worker spawnclient <readFd> <writeFd>")
