@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -93,7 +94,7 @@ func parseDefaults(getenv func(string) string) (*defaults, error) {
 		if v == "" {
 			continue
 		}
-		q, err := parseQuantity(v)
+		q, err := parsePositive(v)
 		if err != nil {
 			return nil, fmt.Errorf("%s%s: %w", p, f.name, err)
 		}
@@ -101,8 +102,9 @@ func parseDefaults(getenv func(string) string) (*defaults, error) {
 	}
 	if v := getenv(p + "MEMORY_LIMIT_BY_REPO"); v != "" {
 		for _, item := range strings.Split(v, ",") {
-			repo, qty, ok := strings.Cut(strings.TrimSpace(item), "=")
-			q, err := parseQuantity(qty)
+			repo, qty, ok := strings.Cut(item, "=")
+			repo = strings.TrimSpace(repo)
+			q, err := parsePositive(strings.TrimSpace(qty))
 			if !ok || repo == "" || err != nil {
 				return nil, fmt.Errorf("%sMEMORY_LIMIT_BY_REPO: bad item %q", p, item)
 			}
@@ -114,6 +116,16 @@ func parseDefaults(getenv func(string) string) (*defaults, error) {
 		return nil, nil
 	}
 	return d, nil
+}
+
+// parsePositive parses a quantity that must be a finite size above zero; NaN
+// would also break the JSON log lines.
+func parsePositive(v string) (float64, error) {
+	q, err := parseQuantity(v)
+	if err == nil && !(q > 0 && !math.IsInf(q, 1)) {
+		err = fmt.Errorf("%q is not a positive quantity", v)
+	}
+	return q, err
 }
 
 type kube struct {
@@ -474,14 +486,16 @@ func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
 		// No history is never a reason to size above the template: fall back to it.
 		line["history_error"] = err.Error()
 	}
+	// t.def stays the pod's own size: record falls back to it as the applied limit.
+	def := t.def
 	if s.defaults != nil {
-		t.def = s.defaults.forRepo(t.key.repo)
+		def = s.defaults.forRepo(t.key.repo)
 	}
-	t.rec = recommend(exact, legs, t.def)
+	t.rec = recommend(exact, legs, def)
 	for k, v := range map[string]any{"reason": t.rec.reason, "memory_limit_bytes": t.rec.memLimit,
 		"memory_request_bytes": t.rec.memRequest, "cpu_request": t.rec.cpu, "runs": t.rec.runs,
 		"history_ws_max_bytes": t.rec.histMax, "oom_bump_bytes": t.rec.oomBump,
-		"default_memory_limit_bytes": t.def.memLimit} {
+		"default_memory_limit_bytes": def.memLimit} {
 		line[k] = v
 	}
 	logf(line)

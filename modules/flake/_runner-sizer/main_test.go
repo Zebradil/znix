@@ -136,6 +136,12 @@ func TestJoin(t *testing.T) {
 // endpoint answers with the given statuses in turn, then 204.
 func replay(t *testing.T, statuses []int, events ...event) (*sizer, *bytes.Buffer) {
 	t.Helper()
+	return replayWith(t, nil, statuses, events...)
+}
+
+// replayWith is replay with configured defaults.
+func replayWith(t *testing.T, defs *defaults, statuses []int, events ...event) (*sizer, *bytes.Buffer) {
+	t.Helper()
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
 	}))
@@ -153,7 +159,7 @@ func replay(t *testing.T, statuses []int, events ...event) (*sizer, *bytes.Buffe
 	t.Cleanup(agent.Close)
 	logOut = io.Discard
 	t.Cleanup(func() { logOut = os.Stdout })
-	s := &sizer{history: vm.URL, importURL: agent.URL, hc: vm.Client(), runners: map[string]*tracked{}}
+	s := &sizer{history: vm.URL, importURL: agent.URL, hc: vm.Client(), runners: map[string]*tracked{}, defaults: defs}
 	for _, ev := range events {
 		s.handle(context.Background(), ev)
 	}
@@ -242,7 +248,7 @@ func TestParseDefaults(t *testing.T) {
 	d, err := parseDefaults(env(map[string]string{
 		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT":         "4Gi",
 		"RUNNER_SIZER_DEFAULT_CPU":                  "500m",
-		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "Zebradil/znix=10Gi, zebradil/kasha=2Gi",
+		"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "Zebradil/znix = 10Gi, zebradil/kasha=2Gi",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -258,11 +264,35 @@ func TestParseDefaults(t *testing.T) {
 	}
 	for _, bad := range []map[string]string{
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT": "lots"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT": "NaN"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_REQUEST": "-1Gi"},
+		{"RUNNER_SIZER_DEFAULT_CPU": "0"},
+		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix=Inf"},
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "zebradil/znix"},
 		{"RUNNER_SIZER_DEFAULT_MEMORY_LIMIT_BY_REPO": "=1Gi"},
 	} {
 		if _, err := parseDefaults(env(bad)); err == nil {
 			t.Errorf("%v: no error", bad)
 		}
+	}
+}
+
+// Configured defaults size the recommendation only: the applied limit stays the
+// pod's own, also when the container status carries no resources.
+func TestDefaultsKeepAppliedLimit(t *testing.T) {
+	var p map[string]any
+	if err := json.Unmarshal(podWithMeter(t, `{"v":1,"interval_ms":100,"samples":0,"end":"sigterm"}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p["status"].(map[string]any)["containerStatuses"].([]any) {
+		delete(c.(map[string]any), "resources")
+	}
+	pod, _ := json.Marshal(p)
+	defs := &defaults{size: size{memLimit: 10 * gib, memRequest: 3 * gib, cpu: 1}}
+	_, imported := replayWith(t, defs, nil, event{"pod", "MODIFIED", pod}, runnerEvent(t, x9jmp),
+		event{"pod", "DELETED", pod})
+	want := fmt.Sprintf(`ci_job_memory_limit_bytes{repo="zebradil/znix",workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job="ci / check"} %d `, 6*gib)
+	if !strings.Contains(imported.String(), want) {
+		t.Errorf("import lacks %q:\n%s", want, imported)
 	}
 }
