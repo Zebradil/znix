@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -185,6 +186,76 @@ func TestDialPinned(t *testing.T) {
 		t.Fatalf("right pin: %v", err)
 	}
 	conn.Close()
+}
+
+// agentListener returns a relay listener, its TLS config and a dial function
+// for clients that skip the pin check.
+func agentListener(t *testing.T) (*net.TCPListener, *tls.Config, func() *tls.Conn) {
+	t.Helper()
+	cert, _, err := selfSigned()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	dial := func() *tls.Conn {
+		c, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{InsecureSkipVerify: true}) //nolint:gosec
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	return ln, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, dial
+}
+
+func TestAcceptAgentSlowPeer(t *testing.T) {
+	ln, srv, dial := agentListener(t)
+	silent, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	accepted := make(chan error, 1)
+	go func() {
+		c, err := acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second))
+		if err == nil {
+			c.Close()
+		}
+		accepted <- err
+	}()
+	begin := time.Now()
+	if err := writeFrame(dial(), msgHello, []byte("tok")); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-accepted; err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(begin); d > authTimeout/2 {
+		t.Errorf("valid agent accepted after %s, behind the silent peer", d)
+	}
+}
+
+func TestAcceptAgentOversizedHello(t *testing.T) {
+	ln, srv, dial := agentListener(t)
+	go acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second)) //nolint:errcheck
+	c := dial()
+	var hdr [8]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], msgHello)
+	binary.LittleEndian.PutUint32(hdr[4:8], 1<<20)
+	if _, err := c.Write(hdr[:]); err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadDeadline(time.Now().Add(authTimeout)) //nolint:errcheck
+	begin := time.Now()
+	_, err := c.Read(make([]byte, 1))
+	var ne net.Error
+	if err == nil || errors.As(err, &ne) && ne.Timeout() || time.Since(begin) > authTimeout/2 {
+		t.Errorf("oversized hello not rejected at once: err %v after %s", err, time.Since(begin))
+	}
 }
 
 type createdPod struct {

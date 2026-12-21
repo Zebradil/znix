@@ -97,27 +97,65 @@ func fail(start time.Time, format string, args ...any) int {
 	return 1
 }
 
+// Job code in any executor can reach the relay's port, so connections
+// authenticate concurrently, each within authTimeout, at most maxPreAuth at a
+// time, and read no more than a hello before they do: peers that never present
+// the token hold up no one for long and cannot exhaust memory.
+const (
+	authTimeout = 5 * time.Second
+	maxPreAuth  = 16
+	maxHello    = 256 // the token is 64 hex characters
+)
+
 // acceptAgent returns the first TLS connection that presents the token and
-// closes ln.
+// closes ln. The connection keeps deadline for the setup writes.
 func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline time.Time) (net.Conn, error) {
 	defer ln.Close()
 	ln.SetDeadline(deadline) //nolint:errcheck
+	won := make(chan net.Conn, 1)
+	slots := make(chan struct{}, maxPreAuth)
 	for {
 		c, err := ln.Accept()
+		select {
+		case w := <-won:
+			if c != nil {
+				c.Close()
+			}
+			return w, nil
+		default:
+		}
 		if err != nil {
 			return nil, err
 		}
-		c = tls.Server(c, srv)
-		// Also bounds the TLS handshake, which runs inside the first read.
-		c.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
-		t, b, err := readFrame(c)
-		if err != nil || t != msgHello || subtle.ConstantTimeCompare(b, []byte(token)) != 1 {
-			logf("rejected a connection from %s", c.RemoteAddr())
+		select {
+		case slots <- struct{}{}:
+		default:
+			logf("rejected a connection from %s: %d already authenticating", c.RemoteAddr(), maxPreAuth)
 			c.Close()
 			continue
 		}
-		c.SetReadDeadline(time.Time{}) //nolint:errcheck
-		return c, nil
+		go func() {
+			defer func() { <-slots }()
+			tc := tls.Server(c, srv)
+			// Also bounds the TLS handshake, which runs inside the first read.
+			d := time.Now().Add(authTimeout)
+			if deadline.Before(d) {
+				d = deadline
+			}
+			tc.SetDeadline(d) //nolint:errcheck
+			t, b, err := readFrameMax(tc, maxHello)
+			if err == nil && t == msgHello && subtle.ConstantTimeCompare(b, []byte(token)) == 1 {
+				tc.SetDeadline(deadline) //nolint:errcheck
+				select {
+				case won <- tc:
+					ln.Close() // ends the Accept the loop waits in
+					return
+				default:
+				}
+			}
+			logf("rejected a connection from %s", c.RemoteAddr())
+			tc.Close()
+		}()
 	}
 }
 
@@ -135,6 +173,8 @@ func relay(conn net.Conn, in *os.File, runnerFile []byte, typ int32, body []byte
 	if err := writeFrame(conn, typ, body); err != nil {
 		return fail(start, "send job: %v", err)
 	}
+	// The job may run for hours; keepalive detects a lost agent from here on.
+	conn.SetDeadline(time.Time{}) //nolint:errcheck
 	go func() {
 		for {
 			t, b, err := readFrame(in)

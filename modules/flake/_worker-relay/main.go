@@ -38,14 +38,16 @@ func logf(format string, args ...any) {
 	fmt.Fprintf(logSink, "worker-relay: "+format+"\n", args...)
 }
 
-func readFrame(r io.Reader) (int32, []byte, error) {
+func readFrame(r io.Reader) (int32, []byte, error) { return readFrameMax(r, maxBody) }
+
+func readFrameMax(r io.Reader, limit int32) (int32, []byte, error) {
 	var hdr [8]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return 0, nil, err
 	}
 	typ := int32(binary.LittleEndian.Uint32(hdr[0:4]))
 	n := int32(binary.LittleEndian.Uint32(hdr[4:8]))
-	if n < 0 || n > maxBody {
+	if n < 0 || n > limit {
 		return typ, nil, fmt.Errorf("frame type %d: body length %d out of range", typ, n)
 	}
 	body := make([]byte, n)
