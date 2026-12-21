@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -136,16 +137,23 @@ func readCgroup(dir string) (reading, error) {
 // user cannot read; a process in cgroup "0::/" is in this container.
 func scan(proc string) (dirs []string, worker bool) {
 	entries, _ := os.ReadDir(proc)
+	var pids []int
 	for _, e := range entries {
-		if _, err := strconv.Atoi(e.Name()); err != nil || e.Name() == "1" {
-			continue
+		if pid, err := strconv.Atoi(e.Name()); err == nil && pid != 1 {
+			pids = append(pids, pid)
 		}
-		cg, err := os.ReadFile(filepath.Join(proc, e.Name(), "cgroup"))
+	}
+	// Lowest PID first: the oldest process, the runner's entrypoint or Listener,
+	// outlives the job's short-lived ones, so fast() keeps a valid path.
+	slices.Sort(pids)
+	for _, pid := range pids {
+		dir := filepath.Join(proc, strconv.Itoa(pid))
+		cg, err := os.ReadFile(filepath.Join(dir, "cgroup"))
 		if err != nil || strings.TrimSpace(string(cg)) == "0::/" {
 			continue
 		}
-		dirs = append(dirs, filepath.Join(proc, e.Name(), "root/sys/fs/cgroup"))
-		cmd, _ := os.ReadFile(filepath.Join(proc, e.Name(), "cmdline"))
+		dirs = append(dirs, filepath.Join(dir, "root/sys/fs/cgroup"))
+		cmd, _ := os.ReadFile(filepath.Join(dir, "cmdline"))
 		argv0, _, _ := bytes.Cut(cmd, []byte{0})
 		// Runner.Worker, or Runner.Worker.stock behind the worker-shim.
 		if strings.HasPrefix(filepath.Base(string(argv0)), "Runner.Worker") {
@@ -202,8 +210,8 @@ func (m *meter) sample(now time.Time) {
 	}
 }
 
-// fast reads only the working set, from the cgroup the latest scan found; the
-// next scan notices a vanished cgroup.
+// fast reads only the working set, from the cgroup the latest scan found. When
+// that path fails (its process exited) it scans again at once.
 func (m *meter) fast(now time.Time) {
 	if m.dir == "" {
 		return
@@ -213,6 +221,7 @@ func (m *meter) fast(now time.Time) {
 	// memory.peak too, so the record's peak is never older than its ws_max.
 	peak, err3 := os.ReadFile(filepath.Join(m.dir, "memory.peak"))
 	if err := errors.Join(err1, err2, err3); err != nil {
+		m.sample(now)
 		return
 	}
 	var r reading

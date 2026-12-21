@@ -214,3 +214,22 @@ func TestPodWithoutJobIsForgotten(t *testing.T) {
 		t.Errorf("%d runners left, import %q", len(s.runners), imported)
 	}
 }
+
+func TestRetriesStopAtFirstFailure(t *testing.T) {
+	var attempts int
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer agent.Close()
+	logOut = io.Discard
+	defer func() { logOut = os.Stdout }()
+	s := &sizer{importURL: agent.URL, hc: agent.Client(), runners: map[string]*tracked{}}
+	for range 3 {
+		s.unsent = append(s.unsent, &unsent{samples: map[string]float64{"ci_job_oom_killed": 0}})
+	}
+	s.housekeep(context.Background(), time.Now())
+	if attempts != 1 || len(s.unsent) != 3 {
+		t.Errorf("%d attempts, %d unsent; want 1 and 3", attempts, len(s.unsent))
+	}
+}

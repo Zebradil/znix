@@ -149,3 +149,22 @@ func TestMeterNoRunner(t *testing.T) {
 		t.Errorf("record %+v", got)
 	}
 }
+
+func TestScanOrdersPIDsNumerically(t *testing.T) {
+	proc := t.TempDir()
+	for _, pid := range []string{"100", "20", "3"} {
+		os.MkdirAll(filepath.Join(proc, pid), 0o755)
+		os.WriteFile(filepath.Join(proc, pid, "cgroup"), []byte("0::/kubepods/runner\n"), 0o644)
+		os.WriteFile(filepath.Join(proc, pid, "cmdline"), []byte("bash\x00"), 0o644)
+	}
+	dirs, _ := scan(proc)
+	want := []string{"3", "20", "100"}
+	if len(dirs) != len(want) {
+		t.Fatalf("scan found %v", dirs)
+	}
+	for i, d := range dirs {
+		if filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(d))))) != want[i] {
+			t.Fatalf("scan order %v, want PIDs %v", dirs, want)
+		}
+	}
+}

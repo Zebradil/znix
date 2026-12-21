@@ -37,6 +37,9 @@ const (
 	// forgetAfter is also how long a pod that ended before ARC's JobStarted waits
 	// for its job key.
 	forgetAfter = 10 * time.Minute
+	// A runner with no event for staleAfter is forgotten: its pod vanished during a
+	// watch gap, so no DELETED event will come. GitHub ends a job after 6 hours.
+	staleAfter = 24 * time.Hour
 	// The server ends a watch after watchTimeout; the client gives up a little
 	// later, so a connection that stalls silently is restarted too.
 	watchTimeout = 300 * time.Second
@@ -263,6 +266,7 @@ type tracked struct {
 	hasKey      bool
 	def         size
 	hasPod      bool
+	seenAt      time.Time
 	recommended bool
 	rec         recommendation
 	recorded    bool
@@ -293,6 +297,7 @@ func (s *sizer) get(name string) *tracked {
 		t = &tracked{def: fallback}
 		s.runners[name] = t
 	}
+	t.seenAt = time.Now()
 	return t
 }
 
@@ -300,8 +305,11 @@ func (s *sizer) get(name string) *tracked {
 // recording a pod that never got its job key first.
 func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 	var keep []*unsent
+	failed := false
 	for _, u := range s.unsent {
-		if now.Before(u.next) {
+		// After one failure the rest wait for the next tick: each attempt can take
+		// the full write timeout, and the event loop must keep up with the watches.
+		if failed || now.Before(u.next) {
 			keep = append(keep, u)
 			continue
 		}
@@ -319,11 +327,12 @@ func (s *sizer) housekeep(ctx context.Context, now time.Time) {
 			u.next = now.Add(retryEvery)
 			keep = append(keep, u)
 		}
+		failed = failed || err != nil
 		logf(line)
 	}
 	s.unsent = keep
 	for name, t := range s.runners {
-		if !t.deletedAt.IsZero() && now.Sub(t.deletedAt) > forgetAfter {
+		if (!t.deletedAt.IsZero() && now.Sub(t.deletedAt) > forgetAfter) || now.Sub(t.seenAt) > staleAfter {
 			s.maybeRecord(ctx, t, true)
 			delete(s.runners, name)
 		}
@@ -514,6 +523,8 @@ func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *c
 	if end, err := time.Parse(time.RFC3339, m.JobEnd); complete && err == nil {
 		at = end
 	} else if runner != nil && runner.State.Terminated != nil {
+		// shortcut: whole seconds, so two incomplete runs of one key ending in the same
+		// second merge into one run of the history; upgrade if such runs show up.
 		at = runner.State.Terminated.FinishedAt
 	}
 	samples := map[string]float64{
