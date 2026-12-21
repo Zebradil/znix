@@ -27,10 +27,15 @@ import (
 	"unicode/utf16"
 )
 
+// Listener message types (actions/runner MessageType).
 const (
-	newJobRequest = 1
-	maxBody       = 50 * 1000000
+	newJobRequest           = 1
+	cancelRequest           = 2
+	runnerShutdown          = 3
+	operatingSystemShutdown = 4
 )
+
+const maxBody = 50 * 1000000
 
 var logSink io.Writer = os.Stderr
 
@@ -53,6 +58,29 @@ func readFrameMax(r io.Reader, limit int32) (int32, []byte, error) {
 	body := make([]byte, n)
 	_, err := io.ReadFull(r, body)
 	return typ, body, err
+}
+
+type pipeFrame struct {
+	typ  int32
+	body []byte
+}
+
+// readListener reads the Listener's frames into a channel that closes when
+// the pipe does.
+func readListener(r io.Reader) <-chan pipeFrame {
+	ch := make(chan pipeFrame)
+	go func() {
+		defer close(ch)
+		for {
+			t, b, err := readFrame(r)
+			if err != nil {
+				logf("listener pipe: %v", err)
+				return
+			}
+			ch <- pipeFrame{t, b}
+		}
+	}()
+	return ch
 }
 
 func writeFrame(w io.Writer, typ int32, body []byte) error {

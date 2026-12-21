@@ -400,6 +400,9 @@ func selfSigned() (tls.Certificate, string, error) {
 
 // toExecutor creates the executor pod and hands the job to its agent.
 func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
+	// A cancel or shutdown can come while the executor starts; unread, it
+	// would be lost and the job would start anyway.
+	listener := readListener(in)
 	runnerRoot := os.Getenv("RUNNER_ROOT")
 	runnerFile, err := os.ReadFile(filepath.Join(runnerRoot, ".runner"))
 	if err != nil {
@@ -461,22 +464,47 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 	logf("executor pod %s created after %s", name, time.Since(start))
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	w := &podWatch{start: start, ln: ln, running: map[string]bool{}}
 	go k.watch(ctx, name, created.Metadata.ResourceVersion, w)
 	wait := envDuration("WORKER_RELAY_START_TIMEOUT", 5*time.Minute)
 	srv := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
-	conn, err := acceptAgent(ln, srv, token, start.Add(wait))
-	cancel()
-	if err != nil {
-		terminal, unsched := w.reasons()
-		switch {
-		case terminal != "":
-			return fail(start, "executor pod %s: %s", name, terminal)
-		case unsched != "":
-			return fail(start, "executor pod %s not scheduled within %s: %s", name, wait, unsched)
-		default:
-			return fail(start, "no agent in executor pod %s within %s", name, wait)
+	var conn net.Conn
+	accepted := make(chan error, 1)
+	go func() {
+		var err error
+		conn, err = acceptAgent(ln, srv, token, start.Add(wait))
+		accepted <- err
+	}()
+	var early []pipeFrame
+	for {
+		select {
+		case err := <-accepted:
+			cancel()
+			if err == nil {
+				return relay(conn, listener, early, runnerFile, typ, body, start)
+			}
+			terminal, unsched := w.reasons()
+			switch {
+			case terminal != "":
+				return fail(start, "executor pod %s: %s", name, terminal)
+			case unsched != "":
+				return fail(start, "executor pod %s not scheduled within %s: %s", name, wait, unsched)
+			default:
+				return fail(start, "no agent in executor pod %s within %s", name, wait)
+			}
+		case f, ok := <-listener:
+			if !ok {
+				logf("the Listener is gone after %s, before the agent connected", time.Since(start))
+				return 1
+			}
+			switch f.typ {
+			case cancelRequest, runnerShutdown, operatingSystemShutdown:
+				logf("listener frame type %d after %s, before the agent connected", f.typ, time.Since(start))
+				fmt.Println("worker-relay: cancelled before the executor started")
+				return 1
+			}
+			early = append(early, f)
 		}
 	}
-	return relay(conn, in, runnerFile, typ, body, start)
 }

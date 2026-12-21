@@ -346,7 +346,8 @@ func TestExecutor(t *testing.T) {
 		}
 		leaks = append(secrets(p), "registration-secret", ".sig")
 	})
-	out, code := runRelay(t, env, frame(1, jobBody(time.Now().Unix()+3600)), frame(2, nil))
+	// A frame that is not a cancel waits for the agent and follows the job.
+	out, code := runRelay(t, env, frame(1, jobBody(time.Now().Unix()+3600)), frame(5, nil))
 	if agent == nil {
 		t.Fatalf("no executor pod created; exit %d, relay:\n%s", code, out)
 	}
@@ -356,7 +357,7 @@ func TestExecutor(t *testing.T) {
 	}
 	for _, want := range []string{"executor pod runner-abc-exec-x1 created after", "executor scheduled after",
 		"executor container executor running after", `.runner "{\"agentName\":\"r1\"}", jitconfig set false`,
-		"control frame 2", "remote Worker exited 103"} {
+		"control frame 5", "remote Worker exited 103"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("relay output lacks %q:\n%s", want, out)
 		}
@@ -365,6 +366,14 @@ func TestExecutor(t *testing.T) {
 		if strings.Contains(out, s) || strings.Contains(agentLog.String(), s) {
 			t.Errorf("%q leaked into output", s)
 		}
+	}
+}
+
+func TestExecutorCancelBeforeStart(t *testing.T) {
+	env := fakeAPI(t, `{"phase":"Pending"}`, func(createdPod) {})
+	out, code := runRelay(t, env, frame(1, jobBody(time.Now().Unix()+60)), frame(cancelRequest, nil))
+	if code != 1 || !strings.Contains(out, "worker-relay: cancelled before the executor started\n") {
+		t.Fatalf("exit %d; output:\n%s", code, out)
 	}
 }
 

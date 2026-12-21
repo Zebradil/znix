@@ -161,8 +161,9 @@ func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline ti
 
 // relay sends the setup and the job to a connected agent and relays until the
 // remote Worker exits. Everything from the agent is untrusted: unknown frame
-// types are dropped.
-func relay(conn net.Conn, in *os.File, runnerFile []byte, typ int32, body []byte, start time.Time) int {
+// types are dropped. The Listener's frames that arrived before the agent, early,
+// go out right after the job.
+func relay(conn net.Conn, listener <-chan pipeFrame, early []pipeFrame, runnerFile []byte, typ int32, body []byte, start time.Time) int {
 	defer conn.Close()
 	logf("agent %s connected after %s", conn.RemoteAddr(), time.Since(start))
 
@@ -176,20 +177,24 @@ func relay(conn net.Conn, in *os.File, runnerFile []byte, typ int32, body []byte
 	// The job may run for hours; keepalive detects a lost agent from here on.
 	conn.SetDeadline(time.Time{}) //nolint:errcheck
 	go func() {
-		for {
-			t, b, err := readFrame(in)
-			if err != nil {
-				logf("listener pipe: %v", err)
+		forward := func(f pipeFrame) error {
+			logf("relaying frame type %d (%d bytes) to the agent", f.typ, len(f.body))
+			return writeFrame(conn, f.typ, f.body)
+		}
+		for _, f := range early {
+			if forward(f) != nil {
 				return
 			}
-			logf("relaying frame type %d (%d bytes) to the agent", t, len(b))
-			if writeFrame(conn, t, b) != nil {
+		}
+		for f := range listener {
+			if forward(f) != nil {
 				return
 			}
 		}
 	}()
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(sigs)
 	go func() {
 		for s := range sigs {
 			logf("forwarding %v to the agent", s)
