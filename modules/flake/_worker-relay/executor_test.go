@@ -162,7 +162,7 @@ func TestPodWatch(t *testing.T) {
 	w := &podWatch{start: time.Now(), ln: io.NopCloser(nil), running: map[string]bool{}}
 	for _, ev := range []string{
 		`{"phase":"Pending","conditions":[{"type":"PodScheduled","status":"False","reason":"Unschedulable","message":"0/3 nodes"}]}`,
-		`{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True"}],"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`,
+		`{"phase":"Running","podIP":"10.0.0.7","conditions":[{"type":"PodScheduled","status":"True"}],"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`,
 	} {
 		var st podStatus
 		if err := json.Unmarshal([]byte(ev), &st); err != nil {
@@ -172,6 +172,9 @@ func TestPodWatch(t *testing.T) {
 	}
 	if term, unsched := w.reasons(); term != "" || unsched != "" {
 		t.Errorf("reasons after scheduling: %q, %q", term, unsched)
+	}
+	if ip := w.agentIP(); !ip.Equal(net.IPv4(10, 0, 0, 7)) {
+		t.Errorf("agentIP %v", ip)
 	}
 	for _, want := range []string{"executor scheduled after", "executor container executor running after"} {
 		if !strings.Contains(log.String(), want) {
@@ -246,7 +249,7 @@ func TestAcceptAgentSlowPeer(t *testing.T) {
 	defer silent.Close()
 	accepted := make(chan error, 1)
 	go func() {
-		c, err := acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second))
+		c, err := acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second), func() net.IP { return nil })
 		if err == nil {
 			c.Close()
 		}
@@ -266,7 +269,8 @@ func TestAcceptAgentSlowPeer(t *testing.T) {
 
 func TestAcceptAgentOversizedHello(t *testing.T) {
 	ln, srv, dial := agentListener(t)
-	go acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second)) //nolint:errcheck
+	agentIP := func() net.IP { return net.IPv4(127, 0, 0, 1) }
+	go acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second), agentIP) //nolint:errcheck
 	c := dial()
 	var hdr [8]byte
 	binary.LittleEndian.PutUint32(hdr[0:4], msgHello)
@@ -332,6 +336,30 @@ func TestRelayOutputCap(t *testing.T) {
 	if code != 100 || strings.Count(out, "x") != maxOutput ||
 		!strings.HasSuffix(out, fmt.Sprintf("\nworker-relay: output past %d bytes dropped\n", maxOutput)) {
 		t.Errorf("exit %d, %d bytes of output ending %q", code, len(out), out[max(0, len(out)-80):])
+	}
+}
+
+// Once the executor's IP is known, other peers are closed at once: before
+// TLS, which would wait for their ClientHello, and without taking one of the
+// maxPreAuth slots.
+func TestAcceptAgentOtherIP(t *testing.T) {
+	ln, srv, _ := agentListener(t)
+	agentIP := func() net.IP { return net.IPv4(192, 0, 2, 1) }
+	go acceptAgent(ln, srv, "tok", time.Now().Add(10*time.Second), agentIP) //nolint:errcheck
+	begin := time.Now()
+	for i := range maxPreAuth + 4 {
+		c, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(authTimeout)) //nolint:errcheck
+		if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("connection %d: read %v after %s, want EOF", i, err, time.Since(begin))
+		}
+	}
+	if d := time.Since(begin); d > authTimeout/2 {
+		t.Errorf("rejections took %s", d)
 	}
 }
 
@@ -405,7 +433,7 @@ func secrets(p createdPod) []string {
 	return out
 }
 
-const runningPod = `{"phase":"Running","conditions":[{"type":"PodScheduled","status":"True"}],` +
+const runningPod = `{"phase":"Running","podIP":"127.0.0.1","conditions":[{"type":"PodScheduled","status":"True"}],` +
 	`"containerStatuses":[{"name":"executor","state":{"running":{}}}]}`
 
 // startAgent runs the executor's agent as the kubelet would, with extraEnv

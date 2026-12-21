@@ -247,6 +247,7 @@ func executorPod(own map[string]any, p executorParams) (map[string]any, error) {
 
 type podStatus struct {
 	Phase             string
+	PodIP             string
 	Conditions        []struct{ Type, Status, Reason, Message string }
 	ContainerStatuses []struct {
 		Name  string
@@ -305,6 +306,7 @@ type podWatch struct {
 	ln    io.Closer
 
 	mu                      sync.Mutex
+	podIP                   net.IP
 	terminal, unschedulable string
 	scheduled               bool
 	running                 map[string]bool
@@ -315,6 +317,9 @@ func (w *podWatch) observe(evType string, st podStatus) {
 	defer w.mu.Unlock()
 	if w.terminal != "" {
 		return
+	}
+	if ip := net.ParseIP(st.PodIP); ip != nil {
+		w.podIP = ip
 	}
 	for _, c := range st.Conditions {
 		if c.Type == "PodScheduled" && c.Status == "True" {
@@ -342,6 +347,13 @@ func (w *podWatch) observe(evType string, st podStatus) {
 		w.terminal = term
 		w.ln.Close()
 	}
+}
+
+// agentIP is the executor pod's IP, nil until the watch has seen it.
+func (w *podWatch) agentIP() net.IP {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.podIP
 }
 
 func (w *podWatch) reasons() (terminal, unschedulable string) {
@@ -481,7 +493,7 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 	accepted := make(chan error, 1)
 	go func() {
 		var err error
-		conn, err = acceptAgent(ln, srv, token, deadline)
+		conn, err = acceptAgent(ln, srv, token, deadline, w.agentIP)
 		accepted <- err
 	}()
 	var early []pipeFrame

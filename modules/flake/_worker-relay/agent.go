@@ -105,20 +105,37 @@ func fail(start time.Time, format string, args ...any) int {
 // Job code in any executor can reach the relay's port, so connections
 // authenticate concurrently, each within authTimeout, at most maxPreAuth at a
 // time, and read no more than a hello before they do: peers that never present
-// the token hold up no one for long and cannot exhaust memory.
+// the token hold up no one for long and cannot exhaust memory. Only
+// maxRejectLogs rejections are logged one by one: the Listener keeps the
+// relay's stderr in memory.
 const (
-	authTimeout = 5 * time.Second
-	maxPreAuth  = 16
-	maxHello    = 256 // the token is 64 hex characters
+	authTimeout   = 5 * time.Second
+	maxPreAuth    = 16
+	maxHello      = 256 // the token is 64 hex characters
+	maxRejectLogs = 10
 )
 
 // acceptAgent returns the first TLS connection that presents the token and
-// closes ln. The connection keeps deadline for the setup writes.
-func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline time.Time) (net.Conn, error) {
+// closes ln. The connection keeps deadline for the setup writes. Once agentIP
+// returns the executor pod's IP, connections from any other address are
+// closed before TLS and without taking a slot.
+func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline time.Time, agentIP func() net.IP) (net.Conn, error) {
 	defer ln.Close()
 	ln.SetDeadline(deadline) //nolint:errcheck
 	won := make(chan net.Conn, 1)
 	slots := make(chan struct{}, maxPreAuth)
+	var rejected atomic.Int64
+	reject := func(c net.Conn, why string) {
+		if rejected.Add(1) <= maxRejectLogs {
+			logf("rejected a connection from %s%s", c.RemoteAddr(), why)
+		}
+		c.Close()
+	}
+	defer func() {
+		if n := rejected.Load(); n > maxRejectLogs {
+			logf("rejected %d connections in all", n)
+		}
+	}()
 	for {
 		c, err := ln.Accept()
 		select {
@@ -132,11 +149,14 @@ func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline ti
 		if err != nil {
 			return nil, err
 		}
+		if ip := agentIP(); ip != nil && !ip.Equal(c.RemoteAddr().(*net.TCPAddr).IP) {
+			reject(c, ": not the executor pod")
+			continue
+		}
 		select {
 		case slots <- struct{}{}:
 		default:
-			logf("rejected a connection from %s: %d already authenticating", c.RemoteAddr(), maxPreAuth)
-			c.Close()
+			reject(c, fmt.Sprintf(": %d already authenticating", maxPreAuth))
 			continue
 		}
 		go func() {
@@ -158,8 +178,7 @@ func acceptAgent(ln *net.TCPListener, srv *tls.Config, token string, deadline ti
 				default:
 				}
 			}
-			logf("rejected a connection from %s", c.RemoteAddr())
-			tc.Close()
+			reject(tc, "")
 		}()
 	}
 }
