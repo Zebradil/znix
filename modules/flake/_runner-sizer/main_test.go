@@ -454,6 +454,22 @@ func TestExecutorOOM(t *testing.T) {
 	wantImport(t, imported, 1, "ci_job_oom_killed"+ciCheck+" 1 1797820384000\n")
 }
 
+// TestExecutorLimitFromSpec: a cluster that reports no container status
+// resources still records the executor's 4Gi limit, not the runner pod's fallback.
+func TestExecutorLimitFromSpec(t *testing.T) {
+	var p map[string]any
+	if err := json.Unmarshal(fixture(t, "executor.json"), &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p["status"].(map[string]any)["containerStatuses"].([]any) {
+		delete(c.(map[string]any), "resources")
+	}
+	exec, _ := json.Marshal(p)
+	_, imported := replay(t, nil, runnerEvent(t, relay),
+		event{"pod", "MODIFIED", fixture(t, "pod-relay.json")}, event{"executor", "DELETED", exec})
+	wantImport(t, imported, 1, "ci_job_memory_limit_bytes"+ciCheck+" 4294967296 1797820384000\n")
+}
+
 // TestRunnerPodDeletedBeforeExecutor: the relay pod's deletion waits for the
 // executor's final status, which a repeat after a watch restart does not record again.
 func TestRunnerPodDeletedBeforeExecutor(t *testing.T) {

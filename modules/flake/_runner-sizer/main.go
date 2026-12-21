@@ -365,8 +365,9 @@ type tracked struct {
 	recorded    bool
 	final       *pod // the pod once it ended or was deleted, kept until it is recorded
 	deletedAt   time.Time
-	relay       bool // the job runs in an executor pod, recorded from exec
-	exec        *pod // the executor once it ended or was deleted
+	relay       bool    // the job runs in an executor pod, recorded from exec
+	exec        *pod    // the executor once it ended or was deleted
+	execLimit   float64 // memory limit of the executor container's spec, 0 until seen
 }
 
 // unsent is an import that failed, kept for a retry.
@@ -535,6 +536,11 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 		}
 		t := s.get(name)
 		t.relay = true
+		for _, c := range p.Spec.Containers {
+			if v, err := parseQuantity(c.Resources.Limits["memory"]); c.Name == "executor" && err == nil {
+				t.execLimit = v
+			}
+		}
 		s.maybeRecommend(ctx, name, t)
 		// GC can delete the executor before its job-meter's status update is seen:
 		// the DELETED event carries the last status.
@@ -729,6 +735,11 @@ func (s *sizer) record(ctx context.Context, name string, t *tracked, runner, met
 	}
 	oom := runner != nil && runner.State.Terminated != nil && runner.State.Terminated.Reason == "OOMKilled"
 	limit := t.def.memLimit
+	if t.execLimit > 0 {
+		// A relay pod's t.def is fallback, not the job's size: without status
+		// resources the executor's spec is the closest to the applied limit.
+		limit = t.execLimit
+	}
 	if runner != nil && runner.Resources != nil {
 		if v, err := parseQuantity(runner.Resources.Limits["memory"]); err == nil {
 			limit = v
