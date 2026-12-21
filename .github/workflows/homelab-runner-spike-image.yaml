@@ -42,7 +42,8 @@ jobs:
             Runner.Listener --version
             bin=$(sed -n "s|^exec \"\(.*\)/Runner.Listener\".*|\1|p" /bin/Runner.Listener)
             ls -l "$bin"/Runner.Worker "$bin"/Runner.Worker.stock
-            "$bin"/Runner.Worker 2>&1 | grep -q "worker-shim: usage"'
+            "$bin"/Runner.Worker 2>&1 | grep -q "worker-shim: usage"
+            command -v job-meter'
 
       - name: Push image
         run: |

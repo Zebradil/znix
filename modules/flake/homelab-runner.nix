@@ -26,6 +26,15 @@ in
         vendorHash = null;
         env.CGO_ENABLED = 0;
       };
+      # Native sidecar of the runner pod: samples the runner container's cgroup and
+      # leaves a per-job usage record in its termination message.
+      job-meter = pkgs'.buildGoModule {
+        pname = "job-meter";
+        version = "0.1.0";
+        src = ./_job-meter;
+        vendorHash = null;
+        env.CGO_ENABLED = 0;
+      };
       github-runner-worker-shim =
         let
           stock = pkgs'.github-runner;
@@ -47,39 +56,45 @@ in
         '';
 
       mkImage =
-        github-runner:
+        {
+          github-runner,
+          extraTools ? [ ],
+        }:
         let
           uid = "1001";
           home = "/home/runner";
 
           tools = pkgs'.buildEnv {
             name = "homelab-runner-tools";
-            paths = with pkgs'; [
-              bashInteractive
-              coreutils
-              diffutils
-              findutils
-              gawk
-              gnugrep
-              gnused
-              gnutar
-              gzip
-              xz
-              zstd
-              procps
-              which
-              git
-              openssh
-              curl
-              jq
-              # nix-ci's update-lock-pr opens and merges the flake update PR with it.
-              gh
-              nix
-              nix-fast-build
-              # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
-              docker-client
-              github-runner
-            ];
+            paths =
+              with pkgs';
+              [
+                bashInteractive
+                coreutils
+                diffutils
+                findutils
+                gawk
+                gnugrep
+                gnused
+                gnutar
+                gzip
+                xz
+                zstd
+                procps
+                which
+                git
+                openssh
+                curl
+                jq
+                # nix-ci's update-lock-pr opens and merges the flake update PR with it.
+                gh
+                nix
+                nix-fast-build
+                # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
+                docker-client
+                github-runner
+              ]
+              ++ extraTools;
             pathsToLink = [
               "/bin"
               "/share"
@@ -138,9 +153,12 @@ in
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        inherit worker-shim;
-        homelab-runner-image = mkImage pkgs'.github-runner;
-        homelab-runner-worker-shim-image = mkImage github-runner-worker-shim;
+        inherit worker-shim job-meter;
+        homelab-runner-image = mkImage { github-runner = pkgs'.github-runner; };
+        homelab-runner-worker-shim-image = mkImage {
+          github-runner = github-runner-worker-shim;
+          extraTools = [ job-meter ];
+        };
       };
     };
 }
