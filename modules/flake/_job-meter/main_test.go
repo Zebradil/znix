@@ -105,12 +105,16 @@ func TestMeterJobLife(t *testing.T) {
 	p.cgroup("20", 2<<30, 1<<30, 2<<30, 14_400_000, 1_500_000) // working set 1 GiB, cache-heavy
 	m.sample(t0.Add(3 * time.Second))
 
-	p.cgroup("20", 1900<<20, 100<<20, 2<<30, 15_000_000, 1_600_000) // working set 1800 MiB
+	// A burst between full samples: working set 2500 MiB for under a second.
+	p.cgroup("20", 2600<<20, 100<<20, 2600<<20, 14_500_000, 1_500_000)
+	m.fast(t0.Add(3500 * time.Millisecond))
+
+	p.cgroup("20", 1900<<20, 100<<20, 2600<<20, 15_000_000, 1_600_000) // working set 1800 MiB
 	m.sample(t0.Add(4 * time.Second))
 
 	// The Worker exits; the Listener cleans up.
 	os.RemoveAll(filepath.Join(p.root, "30"))
-	p.cgroup("20", 500<<20, 100<<20, 2<<30, 16_000_000, 1_700_000)
+	p.cgroup("20", 500<<20, 100<<20, 2600<<20, 16_000_000, 1_700_000)
 	m.sample(t0.Add(5 * time.Second))
 
 	// The runner container exits: its processes and cgroup vanish.
@@ -119,10 +123,10 @@ func TestMeterJobLife(t *testing.T) {
 
 	got := m.record()
 	want := record{
-		V: 1, IntervalMS: 1000, Samples: 5,
+		V: 1, IntervalMS: 100, Samples: 6,
 		JobStart: "2026-12-21T01:25:22Z", JobEnd: "2026-12-21T01:25:24Z",
-		WSMax: 1800 << 20, WSMaxAt: "2026-12-21T01:25:24Z",
-		Peak: 2 << 30, Limit: 6442450944,
+		WSMax: 2500 << 20, WSMaxAt: "2026-12-21T01:25:23Z",
+		Peak: 2600 << 20, Limit: 6442450944,
 		CPUS: 13, MemSomeS: 0.6, MemFullS: 0.3, CPUSomeS: 0.6, IOFullS: 0.3,
 		End: "cgroup-gone",
 	}

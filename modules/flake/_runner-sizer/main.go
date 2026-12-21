@@ -1,0 +1,566 @@
+// Command runner-sizer watches the ARC runner pods and EphemeralRunners of one
+// namespace. In shadow mode it never resizes anything:
+//
+//   - When ARC sets an EphemeralRunner's job fields (JobStarted), it queries the
+//     job key's history and logs one JSON line with the size it would give.
+//   - When the runner pod ends, it joins the job-meter record from the sidecar's
+//     termination message with the job key, the OOM verdict and the applied
+//     limit, logs it and writes the ci_job_* samples through vmagent.
+//
+// Spike for the job-sized-runners project; the rule and the record schema are
+// decided in the KB tickets reserve-high-shrink-on-bind and per-job-runner-metrics.
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	saDir        = "/var/run/secrets/kubernetes.io/serviceaccount"
+	historyRange = "30d"
+	forgetAfter  = 10 * time.Minute
+)
+
+// fallback is the size of a runner pod not yet seen; the template's own size
+// replaces it as soon as the pod is.
+var logOut io.Writer = os.Stdout
+
+var fallback = size{memLimit: 6 * gib, memRequest: 3 * gib, cpu: 1}
+
+type kube struct {
+	base string
+	hc   *http.Client
+	auth bool
+}
+
+func newKube() (*kube, error) {
+	if u := os.Getenv("RUNNER_SIZER_API"); u != "" { // kubectl proxy, for runs outside the cluster
+		return &kube{base: strings.TrimSuffix(u, "/"), hc: &http.Client{}}, nil
+	}
+	ca, err := os.ReadFile(saDir + "/ca.crt")
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(ca)
+	return &kube{
+		base: "https://" + os.Getenv("KUBERNETES_SERVICE_HOST") + ":" + os.Getenv("KUBERNETES_SERVICE_PORT"),
+		hc:   &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}},
+		auth: true,
+	}, nil
+}
+
+func (k *kube) get(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.base+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	if k.auth {
+		// Read per request: the kubelet rotates the projected token.
+		tok, err := os.ReadFile(saDir + "/token")
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+	}
+	resp, err := k.hc.Do(req)
+	if err == nil && resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		resp.Body.Close()
+		return nil, fmt.Errorf("GET %s: %s: %s", path, resp.Status, b)
+	}
+	return resp, err
+}
+
+type event struct {
+	kind, typ string // kind: pod or runner
+	obj       json.RawMessage
+}
+
+// watch lists path, then watches it, and sends every object to out. A relist
+// sends existing objects again as ADDED, so handlers are idempotent.
+// shortcut: a pod deleted during a relist gap leaves no record (the relist no
+// longer shows it); counted as a missing record, good enough for shadow mode.
+func (k *kube) watch(ctx context.Context, kind, path string, out chan<- event) {
+	for ctx.Err() == nil {
+		rv, err := k.list(ctx, kind, path, out)
+		for err == nil && ctx.Err() == nil {
+			rv, err = k.stream(ctx, kind, path, rv, out)
+		}
+		if ctx.Err() == nil {
+			logf(map[string]any{"event": "watch-restart", "kind": kind, "error": err.Error()})
+			time.Sleep(5 * time.Second)
+		}
+	}
+}
+
+func (k *kube) list(ctx context.Context, kind, path string, out chan<- event) (string, error) {
+	resp, err := k.get(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var l struct {
+		Metadata struct{ ResourceVersion string }
+		Items    []json.RawMessage
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&l); err != nil {
+		return "", err
+	}
+	for _, it := range l.Items {
+		out <- event{kind, "ADDED", it}
+	}
+	return l.Metadata.ResourceVersion, nil
+}
+
+// stream follows one watch request; it returns the last resource version, or
+// an error when the caller must relist.
+func (k *kube) stream(ctx context.Context, kind, path, rv string, out chan<- event) (string, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	resp, err := k.get(ctx, path+sep+"watch=1&allowWatchBookmarks=true&timeoutSeconds=300&resourceVersion="+rv)
+	if err != nil {
+		return rv, err
+	}
+	defer resp.Body.Close()
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev struct {
+			Type   string
+			Object json.RawMessage
+		}
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				return rv, nil // server-side timeout: watch again from rv
+			}
+			return rv, err
+		}
+		if ev.Type == "ERROR" { // typically 410 Gone: the resource version expired
+			return rv, fmt.Errorf("watch error: %s", ev.Object)
+		}
+		var m struct {
+			Metadata struct{ ResourceVersion string }
+		}
+		if err := json.Unmarshal(ev.Object, &m); err == nil && m.Metadata.ResourceVersion != "" {
+			rv = m.Metadata.ResourceVersion
+		}
+		if ev.Type != "BOOKMARK" {
+			out <- event{kind, ev.Type, ev.Object}
+		}
+	}
+}
+
+type resources struct{ Limits, Requests map[string]string }
+
+type containerStatus struct {
+	Name  string
+	State struct {
+		Terminated *struct {
+			Reason, Message string
+			FinishedAt      time.Time
+		}
+	}
+	Resources *resources // applied resources, after an in-place resize
+}
+
+type pod struct {
+	Metadata struct{ Name string }
+	Spec     struct {
+		Containers []struct {
+			Name      string
+			Resources resources
+		}
+	}
+	Status struct{ ContainerStatuses, InitContainerStatuses []containerStatus }
+}
+
+type ephemeralRunner struct {
+	Metadata struct{ Name string }
+	Status   struct{ JobRepositoryName, JobWorkflowRef, JobDisplayName string }
+}
+
+func status(list []containerStatus, name string) *containerStatus {
+	for i := range list {
+		if list[i].Name == name {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+// parseQuantity reads a Kubernetes resource quantity such as 6Gi or 500m.
+func parseQuantity(s string) (float64, error) {
+	mult := map[string]float64{"Ki": 1 << 10, "Mi": 1 << 20, "Gi": 1 << 30, "Ti": 1 << 40,
+		"k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12, "m": 1e-3}
+	for _, suf := range []string{"Ki", "Mi", "Gi", "Ti", "k", "M", "G", "T", "m"} {
+		if n, ok := strings.CutSuffix(s, suf); ok {
+			v, err := strconv.ParseFloat(n, 64)
+			return v * mult[suf], err
+		}
+	}
+	return strconv.ParseFloat(s, 64)
+}
+
+// meterRecord is the job-meter termination message, version 1.
+type meterRecord struct {
+	V        int     `json:"v"`
+	Samples  int     `json:"samples"`
+	JobStart string  `json:"job_start"`
+	JobEnd   string  `json:"job_end"`
+	WSMax    float64 `json:"ws_max"`
+	Peak     float64 `json:"peak"`
+	CPUS     float64 `json:"cpu_s"`
+	MemFullS float64 `json:"psi_mem_full_s"`
+	CPUSomeS float64 `json:"psi_cpu_some_s"`
+	End      string  `json:"end"`
+}
+
+func (r meterRecord) duration() float64 {
+	a, err1 := time.Parse(time.RFC3339, r.JobStart)
+	b, err2 := time.Parse(time.RFC3339, r.JobEnd)
+	if err1 != nil || err2 != nil {
+		return 0
+	}
+	return b.Sub(a).Seconds()
+}
+
+type tracked struct {
+	key         key
+	hasKey      bool
+	def         size
+	hasPod      bool
+	recommended bool
+	rec         recommendation
+	recorded    bool
+	deletedAt   time.Time
+}
+
+type sizer struct {
+	history   string // VictoriaMetrics Prometheus API base, e.g. http://vmselect:8481/select/0/prometheus
+	importURL string // vmagent /api/v1/import/prometheus; empty: log only
+	hc        *http.Client
+	runners   map[string]*tracked
+}
+
+func (s *sizer) get(name string) *tracked {
+	t, ok := s.runners[name]
+	if !ok {
+		t = &tracked{def: fallback}
+		s.runners[name] = t
+	}
+	return t
+}
+
+func (s *sizer) handle(ctx context.Context, ev event) {
+	now := time.Now()
+	for name, t := range s.runners {
+		if !t.deletedAt.IsZero() && now.Sub(t.deletedAt) > forgetAfter {
+			delete(s.runners, name)
+		}
+	}
+	switch ev.kind {
+	case "runner":
+		var er ephemeralRunner
+		if json.Unmarshal(ev.obj, &er) != nil || er.Status.JobDisplayName == "" {
+			return
+		}
+		t := s.get(er.Metadata.Name)
+		if !t.hasKey {
+			t.key = jobKey(er.Status.JobRepositoryName, er.Status.JobWorkflowRef, er.Status.JobDisplayName)
+			t.hasKey = true
+		}
+		s.maybeRecommend(ctx, er.Metadata.Name, t)
+	case "pod":
+		var p pod
+		if json.Unmarshal(ev.obj, &p) != nil {
+			return
+		}
+		t := s.get(p.Metadata.Name)
+		for _, c := range p.Spec.Containers {
+			if c.Name == "runner" && !t.hasPod {
+				t.def = fallback
+				if v, err := parseQuantity(c.Resources.Limits["memory"]); err == nil {
+					t.def.memLimit = v
+				}
+				if v, err := parseQuantity(c.Resources.Requests["memory"]); err == nil {
+					t.def.memRequest = v
+				}
+				if v, err := parseQuantity(c.Resources.Requests["cpu"]); err == nil {
+					t.def.cpu = v
+				}
+				t.hasPod = true
+			}
+		}
+		s.maybeRecommend(ctx, p.Metadata.Name, t)
+		runner := status(p.Status.ContainerStatuses, "runner")
+		meter := status(p.Status.InitContainerStatuses, "job-meter")
+		ended := runner != nil && runner.State.Terminated != nil && meter != nil && meter.State.Terminated != nil
+		if !t.recorded && (ended || ev.typ == "DELETED") {
+			s.record(ctx, &p, t, runner, meter)
+			t.recorded = true
+		}
+		if ev.typ == "DELETED" {
+			t.deletedAt = now
+		}
+	}
+}
+
+func (s *sizer) maybeRecommend(ctx context.Context, name string, t *tracked) {
+	if t.recommended || !t.hasKey || !t.hasPod {
+		return
+	}
+	t.recommended = true
+	line := map[string]any{"event": "recommendation", "pod": name, "repo": t.key.repo, "workflow": t.key.workflow,
+		"job": t.key.job}
+	exact, legs, err := s.runs(ctx, t.key)
+	if err != nil {
+		// No history is never a reason to size above the template: fall back to it.
+		line["history_error"] = err.Error()
+	}
+	t.rec = recommend(exact, legs, t.def)
+	for k, v := range map[string]any{"reason": t.rec.reason, "memory_limit_bytes": t.rec.memLimit,
+		"memory_request_bytes": t.rec.memRequest, "cpu_request": t.rec.cpu, "runs": t.rec.runs,
+		"history_ws_max_bytes": t.rec.histMax, "oom_bump_bytes": t.rec.oomBump,
+		"default_memory_limit_bytes": t.def.memLimit} {
+		line[k] = v
+	}
+	logf(line)
+}
+
+func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) {
+	q := fmt.Sprintf(`{__name__=~"ci_job_(memory_working_set_max_bytes|memory_limit_bytes|cpu_seconds|duration_seconds|oom_killed|record_complete)",repo=%s,workflow=%s,job=~%s}[%s]`,
+		strconv.Quote(k.repo), strconv.Quote(k.workflow), strconv.Quote(k.legsPattern()), historyRange)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.history+"/api/v1/query?query="+url.QueryEscape(q), nil)
+	resp, err := s.hc.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Status string
+		Error  string
+		Data   struct {
+			Result []struct {
+				Metric map[string]string
+				Values [][2]any
+			}
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, nil, err
+	}
+	if body.Status != "success" {
+		return nil, nil, fmt.Errorf("query: %s", body.Error)
+	}
+	type id struct {
+		job string
+		ts  float64
+	}
+	byRun := map[id]*run{}
+	for _, series := range body.Data.Result {
+		for _, v := range series.Values {
+			ts, _ := v[0].(float64)
+			str, _ := v[1].(string)
+			val, err := strconv.ParseFloat(str, 64)
+			if err != nil {
+				continue
+			}
+			i := id{series.Metric["job"], ts}
+			r := byRun[i]
+			if r == nil {
+				r = &run{job: i.job, at: time.UnixMilli(int64(ts * 1000))}
+				byRun[i] = r
+			}
+			switch series.Metric["__name__"] {
+			case "ci_job_memory_working_set_max_bytes":
+				r.ws = val
+			case "ci_job_memory_limit_bytes":
+				r.limit = val
+			case "ci_job_cpu_seconds":
+				r.cpu = val
+			case "ci_job_duration_seconds":
+				r.dur = val
+			case "ci_job_oom_killed":
+				r.oom = val == 1
+			case "ci_job_record_complete":
+				r.complete = val == 1
+			}
+		}
+	}
+	for _, r := range byRun {
+		legs = append(legs, *r)
+		if r.job == k.job {
+			exact = append(exact, *r)
+		}
+	}
+	return exact, legs, nil
+}
+
+func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *containerStatus) {
+	line := map[string]any{"event": "record", "pod": p.Metadata.Name}
+	var m meterRecord
+	complete := meter != nil && meter.State.Terminated != nil &&
+		json.Unmarshal([]byte(meter.State.Terminated.Message), &m) == nil && m.V == 1
+	if complete {
+		line["meter"] = m
+	}
+	if !t.hasKey {
+		// The pod never got a job, or ended before ARC's JobStarted.
+		line["job_start"] = m.JobStart
+		logf(line)
+		return
+	}
+	oom := runner != nil && runner.State.Terminated != nil && runner.State.Terminated.Reason == "OOMKilled"
+	limit := t.def.memLimit
+	if runner != nil && runner.Resources != nil {
+		if v, err := parseQuantity(runner.Resources.Limits["memory"]); err == nil {
+			limit = v
+		}
+	}
+	at := time.Now()
+	if end, err := time.Parse(time.RFC3339, m.JobEnd); complete && err == nil {
+		at = end
+	} else if runner != nil && runner.State.Terminated != nil {
+		at = runner.State.Terminated.FinishedAt
+	}
+	samples := map[string]float64{
+		"ci_job_memory_limit_bytes": limit,
+		"ci_job_oom_killed":         b2f(oom),
+		"ci_job_record_complete":    b2f(complete),
+	}
+	if complete {
+		samples["ci_job_memory_working_set_max_bytes"] = m.WSMax
+		samples["ci_job_memory_peak_bytes"] = m.Peak
+		samples["ci_job_cpu_seconds"] = m.CPUS
+		samples["ci_job_duration_seconds"] = m.duration()
+		samples["ci_job_memory_pressure_full_seconds"] = m.MemFullS
+		samples["ci_job_cpu_pressure_some_seconds"] = m.CPUSomeS
+	}
+	if t.recommended {
+		samples["ci_job_recommended_memory_limit_bytes"] = t.rec.memLimit
+		samples["ci_job_recommended_cpu_request"] = t.rec.cpu
+		if complete {
+			samples["ci_job_recommendation_exceeded"] = b2f(exceeded(m.WSMax, t.rec.memLimit, limit, oom))
+		}
+	}
+	for k, v := range map[string]any{"repo": t.key.repo, "workflow": t.key.workflow, "job": t.key.job,
+		"at": at.UTC().Format(time.RFC3339), "samples": samples} {
+		line[k] = v
+	}
+	if s.importURL != "" {
+		if err := s.write(ctx, t.key, at, samples); err != nil {
+			line["write_error"] = err.Error()
+		}
+	}
+	logf(line)
+}
+
+// exceeded reports whether the run would have outgrown the recommended limit.
+// An OOM kill caps the measured working set at the applied limit, so a kill at
+// a limit no lower than the recommendation counts too.
+func exceeded(ws, recommended, applied float64, oom bool) bool {
+	return ws > recommended || (oom && recommended <= applied)
+}
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func labelValue(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
+}
+
+// exposition renders samples in the Prometheus text format with one timestamp.
+func exposition(k key, at time.Time, samples map[string]float64) []byte {
+	var b bytes.Buffer
+	labels := fmt.Sprintf(`{repo="%s",workflow="%s",job="%s"}`, labelValue(k.repo), labelValue(k.workflow), labelValue(k.job))
+	for name, v := range samples {
+		fmt.Fprintf(&b, "%s%s %s %d\n", name, labels, strconv.FormatFloat(v, 'f', -1, 64), at.UnixMilli())
+	}
+	return b.Bytes()
+}
+
+func (s *sizer) write(ctx context.Context, k key, at time.Time, samples map[string]float64) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.importURL, bytes.NewReader(exposition(k, at, samples)))
+	req.Header.Set("Content-Type", "text/plain")
+	resp, err := s.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("import: %s: %s", resp.Status, b)
+	}
+	return nil
+}
+
+func logf(fields map[string]any) {
+	fields["time"] = time.Now().UTC().Format(time.RFC3339)
+	b, err := json.Marshal(fields)
+	if err != nil {
+		log.Printf("marshal log line: %v", err)
+		return
+	}
+	logOut.Write(append(b, '\n'))
+}
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}
+
+func main() {
+	ns := env("RUNNER_SIZER_NAMESPACE", "arc-homelab")
+	k, err := newKube()
+	if err != nil {
+		log.Fatal(err)
+	}
+	s := &sizer{
+		history:   env("RUNNER_SIZER_HISTORY_URL", "http://vmselect-vmks-long.vmks.svc:8481/select/0/prometheus"),
+		importURL: os.Getenv("RUNNER_SIZER_IMPORT_URL"),
+		hc:        &http.Client{},
+		runners:   map[string]*tracked{},
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	events := make(chan event)
+	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
+	go k.watch(ctx, "runner", "/apis/actions.github.com/v1alpha1/namespaces/"+ns+"/ephemeralrunners", events)
+	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL})
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-events:
+			s.handle(ctx, ev)
+		}
+	}
+}

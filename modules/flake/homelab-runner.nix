@@ -35,6 +35,14 @@ in
         vendorHash = null;
         env.CGO_ENABLED = 0;
       };
+      # Shadow sizing controller for the runner pods; runs outside them.
+      runner-sizer = pkgs'.buildGoModule {
+        pname = "runner-sizer";
+        version = "0.1.0";
+        src = ./_runner-sizer;
+        vendorHash = null;
+        env.CGO_ENABLED = 0;
+      };
       github-runner-worker-shim =
         let
           stock = pkgs'.github-runner;
@@ -153,7 +161,7 @@ in
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        inherit worker-shim job-meter;
+        inherit worker-shim job-meter runner-sizer;
         homelab-runner-image = mkImage { github-runner = pkgs'.github-runner; };
         homelab-runner-worker-shim-image = mkImage {
           github-runner = github-runner-worker-shim;

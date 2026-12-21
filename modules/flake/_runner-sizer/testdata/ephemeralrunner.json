@@ -1,0 +1,11 @@
+{
+  "metadata": {"name": "homelab-znix-runner-96vjf"},
+  "status": {
+    "jobDisplayName": "ci / check",
+    "jobId": "7de2789b-eee4-5d83-bdfc-f4a77e37f26f",
+    "jobRepositoryName": "Zebradil/znix",
+    "jobWorkflowRef": "zebradil/nix-ci/.github/workflows/ci.yaml@a980f21c01f6e5e0b7d11f33322c82ccc2663a6b",
+    "phase": "Running",
+    "runnerName": "homelab-znix-runner-96vjf"
+  }
+}

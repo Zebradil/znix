@@ -1,5 +1,6 @@
-// Command job-meter runs as a native sidecar of an ARC runner pod. Every second
-// it samples the runner container's cgroup, and on SIGTERM it writes one JSON
+// Command job-meter runs as a native sidecar of an ARC runner pod. It samples
+// the runner container's cgroup (every second, the working set every 100 ms),
+// and on SIGTERM it writes one JSON
 // usage record (version 1) to the termination message, where the sizing
 // controller joins it with the job key and the pod's OOM verdict.
 //
@@ -25,7 +26,12 @@ import (
 	"time"
 )
 
-const interval = time.Second
+const (
+	scanInterval = time.Second
+	// A 1-second sampler missed a sub-second allocation burst worth 28 % of the
+	// peak working set (playground meter job, 2026-12-21).
+	wsInterval = 100 * time.Millisecond
+)
 
 // reading is one sample of the runner container's cgroup. PSI totals are in
 // microseconds, as the kernel reports them.
@@ -151,6 +157,7 @@ func scan(proc string) (dirs []string, worker bool) {
 
 type meter struct {
 	proc    string
+	dir     string // cgroup of the runner container, from the latest scan
 	samples int
 	seen    bool // the runner cgroup was read at least once
 	gone    bool // the latest attempt found no readable runner cgroup
@@ -168,8 +175,10 @@ func (m *meter) sample(now time.Time) {
 	dirs, worker := scan(m.proc)
 	var r reading
 	err := errors.New("no runner process")
+	m.dir = ""
 	for _, d := range dirs {
 		if r, err = readCgroup(d); err == nil {
+			m.dir = d
 			break
 		}
 	}
@@ -182,19 +191,43 @@ func (m *meter) sample(now time.Time) {
 		m.loggedRunner = true
 	}
 	m.seen, m.gone = true, false
-	m.samples++
 	m.last = r
-	// Over the whole pod life, not only the job window: the limit has to fit the
-	// Listener too, and a Worker can exit within a second of its peak.
-	if ws := r.workingSet(); ws > m.wsMax || m.wsMaxAt.IsZero() {
-		m.wsMax, m.wsMaxAt = ws, now
-	}
+	m.noteWS(r, now)
 	if worker {
 		if m.jobStart.IsZero() {
 			logf("job window started")
 			m.jobStart, m.jobFirst = now, r
 		}
 		m.jobEnd, m.jobLast = now, r
+	}
+}
+
+// fast reads only the working set, from the cgroup the latest scan found; the
+// next scan notices a vanished cgroup.
+func (m *meter) fast(now time.Time) {
+	if m.dir == "" {
+		return
+	}
+	cur, err1 := os.ReadFile(filepath.Join(m.dir, "memory.current"))
+	stat, err2 := os.ReadFile(filepath.Join(m.dir, "memory.stat"))
+	if err1 != nil || err2 != nil {
+		return
+	}
+	var r reading
+	var err3, err4 error
+	r.current, err3 = parseValue(cur)
+	r.inactiveFile, err4 = parseKeyed(stat, "inactive_file")
+	if err3 == nil && err4 == nil {
+		m.noteWS(r, now)
+	}
+}
+
+func (m *meter) noteWS(r reading, now time.Time) {
+	m.samples++
+	// Over the whole pod life, not only the job window: the limit has to fit the
+	// Listener too, and a Worker can exit within a second of its peak.
+	if ws := r.workingSet(); ws > m.wsMax || m.wsMaxAt.IsZero() {
+		m.wsMax, m.wsMaxAt = ws, now
 	}
 }
 
@@ -232,7 +265,7 @@ func usecDiff(a, b uint64) float64 {
 
 func (m *meter) record() record {
 	rec := record{
-		V: 1, IntervalMS: interval.Milliseconds(), Samples: m.samples,
+		V: 1, IntervalMS: wsInterval.Milliseconds(), Samples: m.samples,
 		JobStart: stamp(m.jobStart), JobEnd: stamp(m.jobEnd),
 		WSMax: m.wsMax, WSMaxAt: stamp(m.wsMaxAt),
 		Peak: m.last.peak, Limit: m.last.max,
@@ -261,13 +294,17 @@ func main() {
 	m := &meter{proc: "/proc"}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
-	tick := time.NewTicker(interval)
-	logf("sampling every %s, record to %s", interval, out)
+	tick := time.NewTicker(wsInterval)
+	logf("scanning every %s, working set every %s, record to %s", scanInterval, wsInterval, out)
 	m.sample(time.Now())
-	for {
+	for n := 1; ; n++ {
 		select {
 		case now := <-tick.C:
-			m.sample(now)
+			if n%int(scanInterval/wsInterval) == 0 {
+				m.sample(now)
+			} else {
+				m.fast(now)
+			}
 		case <-sigs:
 			m.sample(time.Now())
 			b, _ := json.Marshal(m.record())
