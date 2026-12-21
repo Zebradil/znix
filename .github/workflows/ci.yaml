@@ -34,7 +34,15 @@ jobs:
       # failure must not be able to block a lock update for the Linux hosts. The company flake
       # builds its own darwin closures.
       attr-filter: '^devShells\.|^checks\.x86_64-linux\.|^checks\.aarch64-linux\..*-build$'
-      build-strategy: uncached-leaves
+      # One build job per system: a job per check would evaluate its host again and hold a homelab
+      # runner even when nothing is uncached, which is most pull requests.
+      build-strategy: batched-leaves
+      # The runner image sets max-jobs 1, which would build a batch one derivation at a time on
+      # daddy; each build still gets all of daddy's cores.
+      max-jobs: '4'
+      # The flake check runs in the x86_64-linux build job, after the batch, which has already
+      # instantiated every check: no separate runner evaluating the flake a second time.
+      check-system: x86_64-linux
       # lenovo pulls its system unattended and must not build it, so CI realizes its toplevel
       # (pull-upgrade.nix); a host enabling znix.pullUpgrade belongs here too.
       realize-filter: '^checks\.x86_64-linux\.lenovo-build$'
