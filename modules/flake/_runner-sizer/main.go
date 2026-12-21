@@ -34,7 +34,18 @@ import (
 const (
 	saDir        = "/var/run/secrets/kubernetes.io/serviceaccount"
 	historyRange = "30d"
-	forgetAfter  = 10 * time.Minute
+	// forgetAfter is also how long a pod that ended before ARC's JobStarted waits
+	// for its job key.
+	forgetAfter = 10 * time.Minute
+	// The server ends a watch after watchTimeout; the client gives up a little
+	// later, so a connection that stalls silently is restarted too.
+	watchTimeout = 300 * time.Second
+	listTimeout  = time.Minute
+	// A failed import is retried every retryEvery, at most maxTries times, with
+	// its original timestamp; at most maxUnsent imports wait.
+	retryEvery = 30 * time.Second
+	maxTries   = 20
+	maxUnsent  = 1000
 )
 
 // fallback is the size of a runner pod not yet seen; the template's own size
@@ -111,6 +122,8 @@ func (k *kube) watch(ctx context.Context, kind, path string, out chan<- event) {
 }
 
 func (k *kube) list(ctx context.Context, kind, path string, out chan<- event) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
 	resp, err := k.get(ctx, path)
 	if err != nil {
 		return "", err
@@ -136,7 +149,10 @@ func (k *kube) stream(ctx context.Context, kind, path, rv string, out chan<- eve
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	resp, err := k.get(ctx, path+sep+"watch=1&allowWatchBookmarks=true&timeoutSeconds=300&resourceVersion="+rv)
+	ctx, cancel := context.WithTimeout(ctx, watchTimeout+30*time.Second)
+	defer cancel()
+	resp, err := k.get(ctx, fmt.Sprintf("%s%swatch=1&allowWatchBookmarks=true&timeoutSeconds=%d&resourceVersion=%s",
+		path, sep, int(watchTimeout.Seconds()), rv))
 	if err != nil {
 		return rv, err
 	}
@@ -250,7 +266,17 @@ type tracked struct {
 	recommended bool
 	rec         recommendation
 	recorded    bool
+	final       *pod // the pod once it ended or was deleted, kept until it is recorded
 	deletedAt   time.Time
+}
+
+// unsent is an import that failed, kept for a retry.
+type unsent struct {
+	k       key
+	at      time.Time
+	samples map[string]float64
+	tries   int
+	next    time.Time
 }
 
 type sizer struct {
@@ -258,6 +284,7 @@ type sizer struct {
 	importURL string // vmagent /api/v1/import/prometheus; empty: log only
 	hc        *http.Client
 	runners   map[string]*tracked
+	unsent    []*unsent
 }
 
 func (s *sizer) get(name string) *tracked {
@@ -269,13 +296,53 @@ func (s *sizer) get(name string) *tracked {
 	return t
 }
 
-func (s *sizer) handle(ctx context.Context, ev event) {
-	now := time.Now()
+// housekeep retries failed imports and forgets runners deleted forgetAfter ago,
+// recording a pod that never got its job key first.
+func (s *sizer) housekeep(ctx context.Context, now time.Time) {
+	var keep []*unsent
+	for _, u := range s.unsent {
+		if now.Before(u.next) {
+			keep = append(keep, u)
+			continue
+		}
+		line := map[string]any{"event": "write-retry", "repo": u.k.repo, "workflow": u.k.workflow, "job": u.k.job,
+			"at": u.at.UTC().Format(time.RFC3339Nano)}
+		err := s.write(ctx, u.k, u.at, u.samples)
+		u.tries++
+		switch {
+		case err == nil:
+			line["result"] = "written"
+		case u.tries >= maxTries:
+			line["result"], line["write_error"] = "dropped", err.Error()
+		default:
+			line["result"], line["write_error"] = "retry", err.Error()
+			u.next = now.Add(retryEvery)
+			keep = append(keep, u)
+		}
+		logf(line)
+	}
+	s.unsent = keep
 	for name, t := range s.runners {
 		if !t.deletedAt.IsZero() && now.Sub(t.deletedAt) > forgetAfter {
+			s.maybeRecord(ctx, t, true)
 			delete(s.runners, name)
 		}
 	}
+}
+
+// maybeRecord records the pod's final state once, as soon as its job key is
+// known; force records it without one.
+func (s *sizer) maybeRecord(ctx context.Context, t *tracked, force bool) {
+	if t.recorded || t.final == nil || (!t.hasKey && !force) {
+		return
+	}
+	p := t.final
+	s.record(ctx, p, t, status(p.Status.ContainerStatuses, "runner"), status(p.Status.InitContainerStatuses, "job-meter"))
+	t.recorded = true
+}
+
+func (s *sizer) handle(ctx context.Context, ev event) {
+	now := time.Now()
 	switch ev.kind {
 	case "runner":
 		var er ephemeralRunner
@@ -288,6 +355,8 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 			t.hasKey = true
 		}
 		s.maybeRecommend(ctx, er.Metadata.Name, t)
+		// The job fields can arrive after the pod ended (seen for jobs of a few seconds).
+		s.maybeRecord(ctx, t, false)
 	case "pod":
 		var p pod
 		if json.Unmarshal(ev.obj, &p) != nil {
@@ -313,13 +382,13 @@ func (s *sizer) handle(ctx context.Context, ev event) {
 		runner := status(p.Status.ContainerStatuses, "runner")
 		meter := status(p.Status.InitContainerStatuses, "job-meter")
 		ended := runner != nil && runner.State.Terminated != nil && meter != nil && meter.State.Terminated != nil
-		if !t.recorded && (ended || ev.typ == "DELETED") {
-			s.record(ctx, &p, t, runner, meter)
-			t.recorded = true
+		if ended || ev.typ == "DELETED" {
+			t.final = &p
 		}
 		if ev.typ == "DELETED" {
 			t.deletedAt = now
 		}
+		s.maybeRecord(ctx, t, false)
 	}
 }
 
@@ -350,7 +419,10 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 		strconv.Quote(k.repo), strconv.Quote(k.workflow), strconv.Quote(k.legsPattern()), historyRange)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.history+"/api/v1/query?query="+url.QueryEscape(q), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.history+"/api/v1/query?query="+url.QueryEscape(q), nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	resp, err := s.hc.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -419,8 +491,9 @@ func (s *sizer) runs(ctx context.Context, k key) (exact, legs []run, err error) 
 func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *containerStatus) {
 	line := map[string]any{"event": "record", "pod": p.Metadata.Name}
 	var m meterRecord
+	// A record without samples means job-meter never found the runner's cgroup.
 	complete := meter != nil && meter.State.Terminated != nil &&
-		json.Unmarshal([]byte(meter.State.Terminated.Message), &m) == nil && m.V == 1
+		json.Unmarshal([]byte(meter.State.Terminated.Message), &m) == nil && m.V == 1 && m.Samples > 0
 	if complete {
 		line["meter"] = m
 	}
@@ -459,17 +532,23 @@ func (s *sizer) record(ctx context.Context, p *pod, t *tracked, runner, meter *c
 	if t.recommended {
 		samples["ci_job_recommended_memory_limit_bytes"] = t.rec.memLimit
 		samples["ci_job_recommended_cpu_request"] = t.rec.cpu
-		if complete {
+		// An OOM kill is known from the pod status alone, with or without job-meter's record.
+		if complete || oom {
 			samples["ci_job_recommendation_exceeded"] = b2f(exceeded(m.WSMax, t.rec.memLimit, limit, oom))
 		}
 	}
 	for k, v := range map[string]any{"repo": t.key.repo, "workflow": t.key.workflow, "job": t.key.job,
-		"at": at.UTC().Format(time.RFC3339), "samples": samples} {
+		"at": at.UTC().Format(time.RFC3339Nano), "samples": samples} {
 		line[k] = v
 	}
 	if s.importURL != "" {
 		if err := s.write(ctx, t.key, at, samples); err != nil {
 			line["write_error"] = err.Error()
+			if len(s.unsent) >= maxUnsent {
+				line["dropped_oldest_unsent"] = true
+				s.unsent = s.unsent[1:]
+			}
+			s.unsent = append(s.unsent, &unsent{k: t.key, at: at, samples: samples, next: time.Now().Add(retryEvery)})
 		}
 	}
 	logf(line)
@@ -506,7 +585,10 @@ func exposition(k key, at time.Time, samples map[string]float64) []byte {
 func (s *sizer) write(ctx context.Context, k key, at time.Time, samples map[string]float64) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.importURL, bytes.NewReader(exposition(k, at, samples)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.importURL, bytes.NewReader(exposition(k, at, samples)))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Content-Type", "text/plain")
 	resp, err := s.hc.Do(req)
 	if err != nil {
@@ -555,12 +637,16 @@ func main() {
 	go k.watch(ctx, "pod", "/api/v1/namespaces/"+ns+"/pods?labelSelector=actions.github.com%2Fscale-set-name", events)
 	go k.watch(ctx, "runner", "/apis/actions.github.com/v1alpha1/namespaces/"+ns+"/ephemeralrunners", events)
 	logf(map[string]any{"event": "start", "namespace": ns, "history": s.history, "import": s.importURL})
+	tick := time.NewTicker(retryEvery)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case ev := <-events:
 			s.handle(ctx, ev)
+		case now := <-tick.C:
+			s.housekeep(ctx, now)
 		}
 	}
 }

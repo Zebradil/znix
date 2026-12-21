@@ -137,9 +137,10 @@ func recommend(exact, legs []run, def size) recommendation {
 		}
 	}
 	// OOM bump: the newest OOM kill among the key's last oomKeep+1 complete runs.
+	// A kill counts without job-meter's record: verdict and limit come from the pod.
 	var done []run
 	for _, r := range newestFirst(exact) {
-		if r.complete {
+		if r.complete || r.oom {
 			done = append(done, r)
 		}
 	}

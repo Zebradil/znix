@@ -122,3 +122,17 @@ func TestCPURequest(t *testing.T) {
 		t.Errorf("cpuRequest of 0.1 cores = %v, want the floor", got)
 	}
 }
+
+func TestOOMBumpWithoutMeterRecord(t *testing.T) {
+	now := time.Now()
+	exact := []run{
+		{job: "j", at: now.Add(-3 * time.Hour), ws: 1 * gib, limit: 6 * gib, complete: true},
+		{job: "j", at: now.Add(-2 * time.Hour), ws: 1 * gib, limit: 6 * gib, complete: true},
+		{job: "j", at: now.Add(-1 * time.Hour), ws: 1 * gib, limit: 6 * gib, complete: true},
+		{job: "j", at: now, limit: 6 * gib, oom: true}, // job-meter left no record
+	}
+	rec := recommend(exact, exact, size{memLimit: 6 * gib, memRequest: 3 * gib, cpu: 1})
+	if rec.reason != "oom" || rec.memLimit != 8*gib {
+		t.Errorf("recommend = %+v, want an 8 GiB oom bump", rec)
+	}
+}

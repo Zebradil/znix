@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseQuantity(t *testing.T) {
@@ -128,5 +129,88 @@ func TestJoin(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), `"reason":"history"`); n != 2 {
 		t.Errorf("%d history recommendations logged:\n%s", n, logs.String())
+	}
+}
+
+// replay feeds events to a sizer whose history is empty and whose import
+// endpoint answers with the given statuses in turn, then 204.
+func replay(t *testing.T, statuses []int, events ...event) (*sizer, *bytes.Buffer) {
+	t.Helper()
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	}))
+	t.Cleanup(vm.Close)
+	imported := &bytes.Buffer{}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(statuses) > 0 {
+			w.WriteHeader(statuses[0])
+			statuses = statuses[1:]
+			return
+		}
+		io.Copy(imported, r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(agent.Close)
+	logOut = io.Discard
+	t.Cleanup(func() { logOut = os.Stdout })
+	s := &sizer{history: vm.URL, importURL: agent.URL, hc: vm.Client(), runners: map[string]*tracked{}}
+	for _, ev := range events {
+		s.handle(context.Background(), ev)
+	}
+	return s, imported
+}
+
+// podWithMeter returns the x9jmp pod fixture with job-meter's message replaced.
+func podWithMeter(t *testing.T, message string) []byte {
+	t.Helper()
+	var p map[string]any
+	if err := json.Unmarshal(fixture(t, "pod-x9jmp.json"), &p); err != nil {
+		t.Fatal(err)
+	}
+	st := p["status"].(map[string]any)["initContainerStatuses"].([]any)[0].(map[string]any)
+	st["state"].(map[string]any)["terminated"].(map[string]any)["message"] = message
+	b, _ := json.Marshal(p)
+	return b
+}
+
+const x9jmp = "homelab-github-actions-playground-runner-x9jmp"
+
+func TestRecordWaitsForJobKey(t *testing.T) {
+	pod := fixture(t, "pod-x9jmp.json")
+	_, imported := replay(t, nil,
+		event{"pod", "MODIFIED", pod}, event{"pod", "DELETED", pod}, runnerEvent(t, x9jmp))
+	if n := strings.Count(imported.String(), "ci_job_record_complete"); n != 1 {
+		t.Errorf("%d records imported, want 1:\n%s", n, imported)
+	}
+}
+
+func TestRecordWithoutSamplesIsIncomplete(t *testing.T) {
+	_, imported := replay(t, nil, runnerEvent(t, x9jmp),
+		event{"pod", "DELETED", podWithMeter(t, `{"v":1,"interval_ms":100,"samples":0,"end":"sigterm"}`)})
+	if !strings.Contains(imported.String(), "ci_job_record_complete{") ||
+		!strings.Contains(imported.String(), `job="ci / check"} 0 `) ||
+		strings.Contains(imported.String(), "ci_job_memory_working_set_max_bytes") {
+		t.Errorf("import:\n%s", imported)
+	}
+}
+
+func TestFailedImportIsRetried(t *testing.T) {
+	s, imported := replay(t, []int{http.StatusServiceUnavailable}, runnerEvent(t, x9jmp),
+		event{"pod", "DELETED", fixture(t, "pod-x9jmp.json")})
+	if imported.Len() != 0 || len(s.unsent) != 1 {
+		t.Fatalf("after a 503: %d unsent, import %q", len(s.unsent), imported)
+	}
+	s.housekeep(context.Background(), time.Now()) // before retryEvery: nothing happens
+	s.housekeep(context.Background(), time.Now().Add(retryEvery))
+	if len(s.unsent) != 0 || !strings.Contains(imported.String(), " 1797820375000\n") {
+		t.Errorf("after the retry: %d unsent, import %q", len(s.unsent), imported)
+	}
+}
+
+func TestPodWithoutJobIsForgotten(t *testing.T) {
+	s, imported := replay(t, nil, event{"pod", "DELETED", fixture(t, "pod-x9jmp.json")})
+	s.housekeep(context.Background(), time.Now().Add(forgetAfter+time.Second))
+	if len(s.runners) != 0 || imported.Len() != 0 {
+		t.Errorf("%d runners left, import %q", len(s.runners), imported)
 	}
 }

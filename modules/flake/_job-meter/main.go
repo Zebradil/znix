@@ -257,7 +257,9 @@ func stamp(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format(time.RFC3339)
+	// Milliseconds: two runs of one job key that end in the same second must not
+	// share the timestamp their ci_job_* samples are keyed by.
+	return t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 }
 
 func usecDiff(a, b uint64) float64 {

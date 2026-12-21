@@ -127,8 +127,8 @@ func TestMeterJobLife(t *testing.T) {
 	got := m.record()
 	want := record{
 		V: 1, IntervalMS: 100, Samples: 7,
-		JobStart: "2026-12-21T01:25:22Z", JobEnd: "2026-12-21T01:25:24Z",
-		WSMax: 2500 << 20, WSMaxAt: "2026-12-21T01:25:23Z",
+		JobStart: "2026-12-21T01:25:22.000Z", JobEnd: "2026-12-21T01:25:24.000Z",
+		WSMax: 2500 << 20, WSMaxAt: "2026-12-21T01:25:23.500Z",
 		Peak: 2700 << 20, Limit: 6442450944,
 		CPUS: 13, MemSomeS: 0.6, MemFullS: 0.3, CPUSomeS: 0.6, IOFullS: 0.3,
 		End: "cgroup-gone",
