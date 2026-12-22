@@ -65,6 +65,10 @@ let
         })
       ];
 
+      # The manual renders every NixOS option, again for each host. Package man
+      # pages stay.
+      documentation.nixos.enable = false;
+
       nix = lib.mkMerge [
         {
           # Always pin flake registry and nixPath regardless of Nix manager

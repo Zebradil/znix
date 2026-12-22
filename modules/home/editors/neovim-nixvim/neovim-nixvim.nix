@@ -22,7 +22,14 @@
           programs.nixvim = import ./_config { inherit pkgs inputs lib; };
           home.packages = [ pkgs.tree-sitter ];
         }
-        { programs.nixvim.nixpkgs.useGlobalPackages = true; }
+        {
+          programs.nixvim = {
+            nixpkgs.useGlobalPackages = true;
+            # The man page renders every nixvim option, about a tenth of the
+            # evaluation of all checks.
+            enableMan = false;
+          };
+        }
         (lib.mkIf config.znix.impermanence.enable {
           home.persistence."/persist".directories = [ ".config/github-copilot" ];
         })
