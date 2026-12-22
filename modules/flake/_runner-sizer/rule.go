@@ -11,7 +11,7 @@ import (
 const (
 	gib       = 1 << 30
 	mib       = 1 << 20
-	margin    = 1.5
+	margin    = 2.0     // working sets jump up to about 2.5x their history (new derivations to build), and an OOM kill fails the job
 	memCap    = 9 * gib // fits the memory free for CI on every worker node (d2: 9.1 GiB on 2026-12-22)
 	maxRuns   = 20
 	minRuns   = 3
@@ -150,7 +150,8 @@ func recommend(exact, legs []run, def size) recommendation {
 			break
 		}
 	}
-	// Shadow mode: request = limit; enforce mode decides on overcommit.
+	// Request = limit, also once sizes are enforced: a burst then waits for room
+	// instead of overcommitting a node and killing the job that uses the most.
 	rec.memRequest = rec.memLimit
 	return rec
 }
