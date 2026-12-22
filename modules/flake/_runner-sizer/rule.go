@@ -11,8 +11,8 @@ import (
 const (
 	gib       = 1 << 30
 	mib       = 1 << 20
-	margin    = 1.2
-	headroom  = 512 * mib // the least a limit adds over the working set, so small jobs keep room for a spike
+	margin    = 1.5
+	memCap    = 12 * gib // a request must fit a 15.3 GiB node
 	maxRuns   = 20
 	minRuns   = 3
 	oomKeep   = 5 // runs after an OOM kill that keep the bump
@@ -21,23 +21,10 @@ const (
 	cpuNoHist = 1.0
 )
 
-// Memory size classes, every whole GiB: executor pods are created at any size,
-// so wider steps would only reserve memory no job uses. 12 GiB is the cap: a
-// request must fit a 15.3 GiB node.
-var classes = []float64{1 * gib, 2 * gib, 3 * gib, 4 * gib, 5 * gib, 6 * gib, 7 * gib, 8 * gib, 9 * gib, 10 * gib, 11 * gib, 12 * gib}
-
-func classCeil(b float64) float64 {
-	for _, c := range classes {
-		if b <= c {
-			return c
-		}
-	}
-	return classes[len(classes)-1]
-}
-
-// fit is the limit for a job whose working set reaches b.
+// fit is the limit for a job whose working set reaches b, in whole MiB so the
+// pod spec gets an integer quantity.
 func fit(b float64) float64 {
-	return classCeil(max(b*margin, b+headroom))
+	return min(math.Ceil(b*margin/mib)*mib, memCap)
 }
 
 // key identifies a job across runs: the labels of the ci_job_* series.
