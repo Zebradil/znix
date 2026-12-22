@@ -12,17 +12,19 @@ const (
 	gib       = 1 << 30
 	mib       = 1 << 20
 	margin    = 1.2
+	headroom  = 512 * mib // the least a limit adds over the working set, so small jobs keep room for a spike
 	maxRuns   = 20
 	minRuns   = 3
 	oomKeep   = 5 // runs after an OOM kill that keep the bump
-	oomFloor  = 512 * mib
 	cpuMin    = 0.5
 	cpuMax    = 4.0
 	cpuNoHist = 1.0
 )
 
-// Memory size classes. 12 GiB is the cap: a request must fit a 15.3 GiB node.
-var classes = []float64{1 * gib, 2 * gib, 3 * gib, 4 * gib, 6 * gib, 8 * gib, 12 * gib}
+// Memory size classes, every whole GiB: executor pods are created at any size,
+// so wider steps would only reserve memory no job uses. 12 GiB is the cap: a
+// request must fit a 15.3 GiB node.
+var classes = []float64{1 * gib, 2 * gib, 3 * gib, 4 * gib, 5 * gib, 6 * gib, 7 * gib, 8 * gib, 9 * gib, 10 * gib, 11 * gib, 12 * gib}
 
 func classCeil(b float64) float64 {
 	for _, c := range classes {
@@ -31,6 +33,11 @@ func classCeil(b float64) float64 {
 		}
 	}
 	return classes[len(classes)-1]
+}
+
+// fit is the limit for a job whose working set reaches b.
+func fit(b float64) float64 {
+	return classCeil(max(b*margin, b+headroom))
 }
 
 // key identifies a job across runs: the labels of the ci_job_* series.
@@ -125,15 +132,15 @@ func recommend(exact, legs []run, def size) recommendation {
 	switch {
 	case len(ex) >= minRuns:
 		rec = recommendation{reason: "history", runs: len(ex), histMax: maxWS(ex)}
-		rec.memLimit, rec.cpu = classCeil(rec.histMax*margin), cpuRequest(ex)
+		rec.memLimit, rec.cpu = fit(rec.histMax), cpuRequest(ex)
 	case len(lg) >= minRuns:
 		rec = recommendation{reason: "matrix", runs: len(lg), histMax: maxWS(lg)}
-		rec.memLimit, rec.cpu = classCeil(rec.histMax*margin), cpuRequest(lg)
+		rec.memLimit, rec.cpu = fit(rec.histMax), cpuRequest(lg)
 	default:
 		rec = recommendation{reason: "default", runs: len(ex), size: def}
 		if len(ex) > 0 {
 			rec.histMax = maxWS(ex)
-			rec.memLimit = max(def.memLimit, classCeil(rec.histMax*margin))
+			rec.memLimit = max(def.memLimit, fit(rec.histMax))
 		}
 	}
 	// OOM bump: the newest OOM kill among the key's last oomKeep+1 complete runs.
@@ -149,7 +156,7 @@ func recommend(exact, legs []run, def size) recommendation {
 			break
 		}
 		if r.oom {
-			rec.oomBump = classCeil(max(r.limit*margin, r.limit+oomFloor))
+			rec.oomBump = fit(r.limit)
 			if rec.oomBump > rec.memLimit {
 				rec.memLimit, rec.reason = rec.oomBump, "oom"
 			}

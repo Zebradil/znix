@@ -40,7 +40,7 @@ func TestLegsPattern(t *testing.T) {
 }
 
 func TestClassCeil(t *testing.T) {
-	for in, want := range map[float64]float64{0: gib, gib: gib, gib + 1: 2 * gib, 5 * gib: 6 * gib, 11 * gib: 12 * gib, 30 * gib: 12 * gib} {
+	for in, want := range map[float64]float64{0: gib, gib: gib, gib + 1: 2 * gib, 5 * gib: 5 * gib, 5*gib + 1: 6 * gib, 11 * gib: 11 * gib, 30 * gib: 12 * gib} {
 		if got := classCeil(in); got != want {
 			t.Errorf("classCeil(%v) = %v, want %v", in/gib, got/gib, want/gib)
 		}
@@ -86,7 +86,8 @@ func TestRecommend(t *testing.T) {
 		{"znix check", runs("test (a)", 5.66, 6.1, 6.52, 5.9, 6.0), nil, "history", 8, 1, 5},
 		{"capped", runs("test (a)", 11, 11, 11), nil, "history", 12, 1, 3},
 		{"matrix legs", runs("test (a)", 0.5), append(runs("test (a)", 0.5), runs("test (b)", 1.5, 0.4)...), "matrix", 2, 1, 3},
-		{"two runs above default", runs("test (a)", 7, 7), nil, "default", 12, 1, 2},
+		{"between the old coarse classes", runs("test (a)", 3.5, 3.4, 3.3), nil, "history", 5, 1, 3},
+		{"two runs above default", runs("test (a)", 7, 7), nil, "default", 9, 1, 2},
 		{"two runs below default", runs("test (a)", 1, 1), nil, "default", 6, 1, 2},
 		{"incomplete runs ignored", incomplete, nil, "default", 6, 1, 0},
 		{"oom last run bumps", oomLast, nil, "oom", 4, 1, 3},
