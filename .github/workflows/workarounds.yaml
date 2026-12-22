@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@aec8880f4808a4d865a38ab69c5d2044abef67ca # v6.4.0
+        uses: zebradil/nix-ci/.github/actions/setup-nix@c2836cc791b00a821ab6fa6c529fd5d518228170 # v6.5.0
 
       - name: Update inputs
         run: nix flake update
@@ -75,7 +75,7 @@ jobs:
           name: candidate-lock
 
       - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@aec8880f4808a4d865a38ab69c5d2044abef67ca # v6.4.0
+        uses: zebradil/nix-ci/.github/actions/setup-nix@c2836cc791b00a821ab6fa6c529fd5d518228170 # v6.5.0
         with:
           extra-substituters: https://znix.zebradil.dev
           extra-trusted-public-keys: znix.zebradil.dev:nvr0OQFRddbHGopQbyLbLXQnntFBDKp23tqQq+msppw=
@@ -159,7 +159,7 @@ jobs:
           path: ${{ runner.temp }}/verdicts
 
       - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@aec8880f4808a4d865a38ab69c5d2044abef67ca # v6.4.0
+        uses: zebradil/nix-ci/.github/actions/setup-nix@c2836cc791b00a821ab6fa6c529fd5d518228170 # v6.5.0
         with:
           extra-substituters: https://znix.zebradil.dev
           extra-trusted-public-keys: znix.zebradil.dev:nvr0OQFRddbHGopQbyLbLXQnntFBDKp23tqQq+msppw=
