@@ -41,7 +41,7 @@ func TestLegsPattern(t *testing.T) {
 }
 
 func TestFit(t *testing.T) {
-	for in, want := range map[float64]float64{0: 0, gib: 1.5 * gib, 100*mib + 1: 151 * mib, 6 * gib: memCap, 30 * gib: memCap} {
+	for in, want := range map[float64]float64{0: 0, gib: 2 * gib, 100*mib + 1: 201 * mib, 5 * gib: memCap, 30 * gib: memCap} {
 		if got := fit(in); got != want {
 			t.Errorf("fit(%v MiB) = %v MiB, want %v MiB", in/mib, got/mib, want/mib)
 		}
@@ -82,16 +82,16 @@ func TestRecommend(t *testing.T) {
 		runs        int
 	}{
 		{"no history", nil, nil, "default", 6, 1, 0},
-		{"exact history", runs("test (a)", 0.4, 0.5, 0.42), nil, "history", 0.75, 1, 3},
-		{"margin on the max", runs("test (a)", 0.4, 0.9, 0.5), nil, "history", 1.35, 1, 3},
+		{"exact history", runs("test (a)", 0.4, 0.5, 0.42), nil, "history", 1, 1, 3},
+		{"margin on the max", runs("test (a)", 0.4, 0.9, 0.5), nil, "history", 1.8, 1, 3},
 		{"znix check", runs("test (a)", 5.66, 6.1, 6.52, 5.9, 6.0), nil, "history", 9, 1, 5},
 		{"capped", runs("test (a)", 11, 11, 11), nil, "history", 9, 1, 3},
-		{"matrix legs", runs("test (a)", 0.5), append(runs("test (a)", 0.5), runs("test (b)", 1.5, 0.4)...), "matrix", 2.25, 1, 3},
+		{"matrix legs", runs("test (a)", 0.5), append(runs("test (a)", 0.5), runs("test (b)", 1.5, 0.4)...), "matrix", 3, 1, 3},
 		{"two runs above default", runs("test (a)", 7, 7), nil, "default", 9, 1, 2},
 		{"two runs below default", runs("test (a)", 1, 1), nil, "default", 6, 1, 2},
 		{"incomplete runs ignored", incomplete, nil, "default", 6, 1, 0},
-		{"oom last run bumps", oomLast, nil, "oom", 4.5, 1, 3},
-		{"oom more than 5 runs ago expires", oomOld, nil, "history", 1.5, 1, 7},
+		{"oom last run bumps", oomLast, nil, "oom", 6, 1, 3},
+		{"oom more than 5 runs ago expires", oomOld, nil, "history", 2, 1, 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := recommend(tc.exact, tc.legs, def)
