@@ -9,6 +9,7 @@ let
       pkgs.hyprland
       pkgs.jq
       pkgs.libnotify
+      pkgs.util-linux
     ];
     text = builtins.readFile ./monitor-switch.sh;
   };
@@ -63,7 +64,6 @@ in
 
   wayland.windowManager.hyprland.settings = {
     bind = [ (hl.bindExec "SUPER + P" "hypr-exec monitor-switch --pick") ];
-    on = [ (hl.onStart "hypr-exec monitor-switch --default") ];
   };
 
   systemd.user.services.monitor-switch-daemon = {
