@@ -69,7 +69,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Nix
-        uses: zebradil/nix-ci/.github/actions/setup-nix@a980f21c01f6e5e0b7d11f33322c82ccc2663a6b # v6.3.0
+        uses: zebradil/nix-ci/.github/actions/setup-nix@aec8880f4808a4d865a38ab69c5d2044abef67ca # v6.4.0
         with:
           extra-substituters: ${{ env.CACHE_PULL_URL }}
           extra-trusted-public-keys: ${{ env.CACHE_PUBLIC_KEY }}
