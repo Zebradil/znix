@@ -11,7 +11,7 @@ import (
 const (
 	gib       = 1 << 30
 	mib       = 1 << 20
-	margin    = 2.0     // working sets jump up to about 2.5x their history (new derivations to build), and an OOM kill fails the job
+	margin    = 2.0     // shadow data had working sets jump to 2.5x their history, and an OOM kill fails the job
 	memCap    = 9 * gib // fits the memory free for CI on every worker node (d2: 9.1 GiB on 2026-12-22)
 	maxRuns   = 20
 	minRuns   = 3
