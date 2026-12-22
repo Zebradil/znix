@@ -8,7 +8,7 @@ The implementation lives in **kasha**, not here: `kasha-cache-push` (resolve →
 then emit the generation manifest) ships as `packages.kasha-cache-push` from the pinned
 `kasha` flake input, re-exported under the same attr by `modules/flake/kasha.nix`. It is the same
 input that provides `kasha emit`, so the push and the manifest format it produces cannot
-drift apart. Fixes arrive here through a `flake.lock` bump.
+drift apart. Fixes arrive here when the input's release tag is bumped.
 
 ## Secrets
 
