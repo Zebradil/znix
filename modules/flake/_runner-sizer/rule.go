@@ -12,7 +12,7 @@ const (
 	gib       = 1 << 30
 	mib       = 1 << 20
 	margin    = 1.5
-	memCap    = 12 * gib // a request must fit a 15.3 GiB node
+	memCap    = 9 * gib // fits the memory free for CI on every worker node (d2: 9.1 GiB on 2026-12-22)
 	maxRuns   = 20
 	minRuns   = 3
 	oomKeep   = 5 // runs after an OOM kill that keep the bump
