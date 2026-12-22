@@ -1,7 +1,7 @@
 _: {
   # Unattended pull upgrades for a host that is often offline or in use (a
   # family laptop), instead of colmena pushing to it. CI builds the host's
-  # `checks.x86_64-linux.<host>-build` toplevel on main and kasha publishes the
+  # `ciBuilds.x86_64-linux.<host>-build` toplevel on main and kasha publishes the
   # generation manifest; kasha's latest alias names the newest one at a fixed
   # URL. The host only substitutes that toplevel: it never evaluates the flake
   # and never builds, so a cache miss is a failed run that the next one retries.
@@ -23,7 +23,7 @@ _: {
     let
       cfg = config.znix.pullUpgrade;
       host = config.networking.hostName;
-      attr = "checks.x86_64-linux.${host}-build";
+      attr = "ciBuilds.x86_64-linux.${host}-build";
       # The LAN box answers first: it has new generations before they reach
       # R2. Away from home its name does not resolve, so R2 answers.
       urls = map (base: "${base}/latest/github.com/zebradil/znix/-/main/${attr}.json") [

@@ -40,9 +40,9 @@ Run from a checkout of this flake:
 
 ```bash
 # Publish specific built attrs (output closure + the .drv recipe closure, valid paths only)
-nix run .#cache-push -- checks.x86_64-linux.tuxedo-build
+nix run .#cache-push -- ciBuilds.x86_64-linux.tuxedo-build
 
-# No args: publish every checks.<current-system>.* output
+# No args: publish every checks.<current-system>.* output (tests only; hosts are under ciBuilds)
 nix run .#cache-push
 ```
 
@@ -52,7 +52,7 @@ nix run .#cache-push
 Add `--via-box` to push to the LAN kasha box (`https://kasha.lan.zebradil.dev`) instead of R2:
 
 ```bash
-nix run .#cache-push -- --via-box checks.x86_64-linux.tuxedo-build
+nix run .#cache-push -- --via-box ciBuilds.x86_64-linux.tuxedo-build
 ```
 
 The push finishes at LAN speed; the box's mirror-up uploads the generation to R2 on its next
