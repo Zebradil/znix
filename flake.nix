@@ -38,7 +38,7 @@
     };
     impermanence.url = "github:nix-community/impermanence";
     import-tree.url = "github:denful/import-tree";
-    kasha.url = "github:Zebradil/kasha";
+    kasha.url = "github:Zebradil/kasha/v1.1.0";
     llm-agents.url = "github:numtide/llm-agents.nix";
     microvm = {
       url = "github:microvm-nix/microvm.nix";

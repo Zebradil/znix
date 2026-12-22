@@ -680,15 +680,16 @@
         "nixpkgs": "nixpkgs_6"
       },
       "locked": {
-        "lastModified": 1797866672,
-        "narHash": "sha256-tA8GHaoDppDxNLCG9pQA4wQMuQyDovbln4VEVj5CgdQ=",
+        "lastModified": 1797635629,
+        "narHash": "sha256-/z6huJMknemVx6aJhc5/jtmRnmg6Cl+eJ9Q6V/8jtCA=",
         "owner": "Zebradil",
         "repo": "kasha",
-        "rev": "7ad00486410e10e11e5f6ee44233726ee8eb2466",
+        "rev": "9ef04f3fdb87345607a1b0d2df2dd0cf67598d8e",
         "type": "github"
       },
       "original": {
         "owner": "Zebradil",
+        "ref": "v1.1.0",
         "repo": "kasha",
         "type": "github"
       }
