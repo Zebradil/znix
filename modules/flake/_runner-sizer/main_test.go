@@ -113,7 +113,7 @@ func TestJoin(t *testing.T) {
 		"ci_job_duration_seconds" + labels + " 24 1797820375000",
 		"ci_job_record_complete" + labels + " 1 1797820375000",
 		"ci_job_oom_killed" + labels + " 0 1797820375000",
-		"ci_job_recommended_memory_limit_bytes" + labels + " 2147483648 1797820375000",
+		"ci_job_recommended_memory_limit_bytes" + labels + " 1610612736 1797820375000",
 		"ci_job_recommendation_exceeded" + labels + " 0 1797820375000",
 		// 4kt2d, job_end 2026-12-21T02:33:02Z: OOM-killed at the 6 GiB limit
 		"ci_job_oom_killed" + labels + " 1 1797820382000",
@@ -341,7 +341,7 @@ func TestServeSize(t *testing.T) {
 		historyError      bool
 	}{
 		{"gate closed", "GET", ok, false, 200, "default", 4 * gib, false},
-		{"gate open", "GET", ok, true, 200, "recommended", 2 * gib, false},
+		{"gate open", "GET", ok, true, 200, "recommended", 1.5 * gib, false},
 		{"history error", "GET", strings.Replace(ok, "Znix", "broken", 1), true, 200, "default", 4 * gib, true},
 		{"history HTTP error", "GET", strings.Replace(ok, "Znix", "proxied", 1), true, 200, "default", 4 * gib, true},
 		{"missing job", "GET", "/size?repo=a/b&workflow_ref=w", false, 400, "", 0, false},
@@ -373,7 +373,7 @@ func TestServeSize(t *testing.T) {
 			if got.Source != tc.source || got.MemLimit != tc.limit || (got.HistoryError != "") != tc.historyError {
 				t.Errorf("got %s", w.Body)
 			}
-			if !tc.historyError && (got.Recommended.MemLimit != 2*gib || got.Recommended.Reason != "history") {
+			if !tc.historyError && (got.Recommended.MemLimit != 1.5*gib || got.Recommended.Reason != "history") {
 				t.Errorf("recommendation %+v", got.Recommended)
 			}
 			if len(queries) != 1 || !strings.Contains(queries[0], `workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job=~"ci / check`) {
