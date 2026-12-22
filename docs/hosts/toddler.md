@@ -104,9 +104,9 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
       (from nixpkgs' systemd-initrd module) or the box will not boot.
     - Onboard Pi Bluetooth (UART) is **not** optional after all: the App
       Endpoint has to advertise from it (see DEFER-7).
-- **CI**: no `checks` entry for toddler initially (hand-listed in
+- **CI**: no `ciBuilds` entry for toddler initially (hand-listed in
   `modules/flake/ci.nix`; adding a host does not auto-break CI). Build/verify
-  locally on tuxedo via binfmt. Add an `aarch64-linux.toddler-build` check
+  locally on tuxedo via binfmt. Add an `aarch64-linux.toddler-build` entry
   later if desired (needs qemu on the runner).
 
 ## Module layout (planned)

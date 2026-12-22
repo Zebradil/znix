@@ -8,7 +8,7 @@ set -euo pipefail
 # core that CI also uses. Run from a checkout of this flake.
 #
 # Usage:
-#   nix run .#cache-push                  # publish every checks.<system>.* output
+#   nix run .#cache-push                  # publish every checks.<system>.* output (no hosts)
 #   nix run .#cache-push -- ATTR [ATTR…]  # publish specific flake attrs
 #   nix run .#cache-push -- --via-box …   # push to the LAN kasha box instead of R2;
 #                                         # the box uploads to R2 in the background

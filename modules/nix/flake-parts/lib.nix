@@ -95,7 +95,7 @@ in
 
     # Standalone home-manager entrypoint (home-manager switch --flake .#<key>).
     # Unlike integrated home (useGlobalPkgs borrows the system's pkgs), this
-    # builds its own pkgs, so it must replicate BOTH host-divergence knobs:
+    # picks its own pkgs, so it must replicate BOTH host-divergence knobs:
     #   - `nixpkgs`: the host's own input, when it pins one.
     #   - self.overlays.default: external packages + workarounds.
     # Omitting either would resolve files to different store paths than the
@@ -116,11 +116,15 @@ in
       }:
       {
         ${key} = inputs.home-manager.lib.homeManagerConfiguration {
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ inputs.self.overlays.default ] ++ consumerOverlays flake;
-            config.allowUnfree = true;
-          };
+          pkgs =
+            if nixpkgs.outPath == inputs.nixpkgs.outPath then
+              inputs.self.lib.pkgsFor.${system}.appendOverlays (consumerOverlays flake)
+            else
+              import nixpkgs {
+                inherit system;
+                overlays = [ inputs.self.overlays.default ] ++ consumerOverlays flake;
+                config.allowUnfree = true;
+              };
           extraSpecialArgs = {
             inherit inputs isDarwin;
             standalone = true;
