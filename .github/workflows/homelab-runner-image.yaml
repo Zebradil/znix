@@ -2,11 +2,12 @@ name: Homelab runner image
 
 # Builds the images for the homelab ARC runners and, on main, publishes each as
 # <image>:{<version>,sha-<commit>,latest}: ghcr.io/zebradil/homelab-runner for the
-# runner pods (job-meter included) and ghcr.io/zebradil/runner-sizer for the
-# sizing controller. <version> is the commit's UTC committer time as
-# YYYY.MM.DD.HHMMSS: unique per commit and ordered under Renovate's docker
-# versioning, so myks-homelab pins it and Renovate bumps it. The images are
-# reproducible, so a run that changes nothing in one re-pushes the same digest.
+# runner pods (job-meter and worker-relay included) and
+# ghcr.io/zebradil/runner-sizer for the sizing controller. <version> is the
+# commit's UTC committer time as YYYY.MM.DD.HHMMSS: unique per commit and
+# ordered under Renovate's docker versioning, so myks-homelab pins it and
+# Renovate bumps it. The images are reproducible, so a run that changes nothing
+# in one re-pushes the same digest.
 
 on:
   pull_request:
@@ -15,6 +16,7 @@ on:
       - modules/flake/homelab-runner.nix
       - modules/flake/_job-meter/**
       - modules/flake/_runner-sizer/**
+      - modules/flake/_worker-relay/**
       # The image takes the workarounds overlay (see homelab-runner.nix).
       - modules/flake/workarounds/**
       - modules/flake/_workarounds/**

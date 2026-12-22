@@ -305,3 +305,205 @@ func TestDefaultsKeepAppliedLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestServeSize(t *testing.T) {
+	// Three complete runs of ci / check of at most 1 GiB: a 2 GiB recommendation.
+	history := `{"status":"success","data":{"resultType":"matrix","result":[` +
+		`{"metric":{"__name__":"ci_job_memory_working_set_max_bytes","job":"ci / check"},"values":[[1,"1073741824"],[2,"536870912"],[3,"805306368"]]},` +
+		`{"metric":{"__name__":"ci_job_record_complete","job":"ci / check"},"values":[[1,"1"],[2,"1"],[3,"1"]]}]}}`
+	var queries []string
+	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		queries = append(queries, q)
+		if strings.Contains(q, `repo="zebradil/broken"`) {
+			fmt.Fprint(w, `{"status":"error","error":"boom"}`)
+			return
+		}
+		if strings.Contains(q, `repo="zebradil/proxied"`) {
+			// A proxy's error page carrying a cached success body.
+			w.WriteHeader(http.StatusBadGateway)
+			fmt.Fprint(w, history)
+			return
+		}
+		fmt.Fprint(w, history)
+	}))
+	defer vm.Close()
+	logOut = io.Discard
+	defer func() { logOut = os.Stdout }()
+	defs := &defaults{size: size{memLimit: 4 * gib, memRequest: 3 * gib, cpu: 1}, byRepo: map[string]float64{}}
+	const ok = "/size?repo=Zebradil/Znix&workflow_ref=Zebradil/nix-ci/.github/workflows/ci.yaml@refs/heads/main&job=CI+/+Check"
+	for _, tc := range []struct {
+		name, method, url string
+		apply             bool
+		status            int
+		source            string
+		limit             float64
+		historyError      bool
+	}{
+		{"gate closed", "GET", ok, false, 200, "default", 4 * gib, false},
+		{"gate open", "GET", ok, true, 200, "recommended", 2 * gib, false},
+		{"history error", "GET", strings.Replace(ok, "Znix", "broken", 1), true, 200, "default", 4 * gib, true},
+		{"history HTTP error", "GET", strings.Replace(ok, "Znix", "proxied", 1), true, 200, "default", 4 * gib, true},
+		{"missing job", "GET", "/size?repo=a/b&workflow_ref=w", false, 400, "", 0, false},
+		{"not GET", "POST", ok, false, 405, "", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries = nil
+			s := &sizer{history: vm.URL, hc: vm.Client(), defaults: defs, applyRecommended: tc.apply}
+			w := httptest.NewRecorder()
+			s.serveSize(w, httptest.NewRequest(tc.method, tc.url, nil))
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			if tc.status != 200 {
+				return
+			}
+			var got struct {
+				MemLimit     float64 `json:"memory_limit_bytes"`
+				Source       string
+				HistoryError string `json:"history_error"`
+				Recommended  struct {
+					MemLimit float64 `json:"memory_limit_bytes"`
+					Reason   string
+				}
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Source != tc.source || got.MemLimit != tc.limit || (got.HistoryError != "") != tc.historyError {
+				t.Errorf("got %s", w.Body)
+			}
+			if !tc.historyError && (got.Recommended.MemLimit != 2*gib || got.Recommended.Reason != "history") {
+				t.Errorf("recommendation %+v", got.Recommended)
+			}
+			if len(queries) != 1 || !strings.Contains(queries[0], `workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job=~"ci / check`) {
+				t.Errorf("queries %q", queries)
+			}
+		})
+	}
+}
+
+// The relay fixtures are synthetic: a runner pod of a scale set switched to
+// the worker relay, and the executor pod it owns, which ran the job.
+const (
+	relay   = "homelab-znix-runner-r7k2p"
+	ciCheck = `{repo="zebradil/znix",workflow="zebradil/nix-ci/.github/workflows/ci.yaml",job="ci / check"}`
+)
+
+// executor returns the executor fixture with edit applied to the state of each
+// of its container statuses.
+func executor(t *testing.T, edit func(name string, state map[string]any)) []byte {
+	t.Helper()
+	var p map[string]any
+	if err := json.Unmarshal(fixture(t, "executor.json"), &p); err != nil {
+		t.Fatal(err)
+	}
+	st := p["status"].(map[string]any)
+	for _, list := range []string{"containerStatuses", "initContainerStatuses"} {
+		for _, c := range st[list].([]any) {
+			c := c.(map[string]any)
+			edit(c["name"].(string), c["state"].(map[string]any))
+		}
+	}
+	b, _ := json.Marshal(p)
+	return b
+}
+
+func running(_ string, state map[string]any) {
+	delete(state, "terminated")
+	state["running"] = map[string]any{}
+}
+
+func wantImport(t *testing.T, imported *bytes.Buffer, records int, lines ...string) {
+	t.Helper()
+	if n := strings.Count(imported.String(), "ci_job_record_complete"); n != records {
+		t.Errorf("%d records imported, want %d:\n%s", n, records, imported)
+	}
+	for _, want := range lines {
+		if !strings.Contains(imported.String(), want) {
+			t.Errorf("import lacks %q:\n%s", want, imported)
+		}
+	}
+}
+
+// TestExecutorJoin replays an executor that ended before its runner pod was
+// seen, then a relist repeat: one record, from the executor's job-meter, limit
+// and verdict, with the fallback default rather than the runner container's 256Mi.
+func TestExecutorJoin(t *testing.T) {
+	relayPod, exec := fixture(t, "pod-relay.json"), fixture(t, "executor.json")
+	_, imported := replay(t, nil, runnerEvent(t, relay),
+		event{"executor", "MODIFIED", exec},
+		event{"pod", "MODIFIED", relayPod}, event{"pod", "DELETED", relayPod},
+		event{"executor", "ADDED", exec})
+	wantImport(t, imported, 1,
+		"ci_job_memory_working_set_max_bytes"+ciCheck+" 2147483648 1797820384000\n",
+		"ci_job_memory_limit_bytes"+ciCheck+" 4294967296 1797820384000\n",
+		"ci_job_oom_killed"+ciCheck+" 0 1797820384000\n",
+		"ci_job_record_complete"+ciCheck+" 1 1797820384000\n",
+		"ci_job_recommended_memory_limit_bytes"+ciCheck+" 6442450944 1797820384000\n")
+}
+
+func TestExecutorOOM(t *testing.T) {
+	oom := executor(t, func(name string, state map[string]any) {
+		if name == "executor" {
+			state["terminated"].(map[string]any)["reason"] = "OOMKilled"
+		}
+	})
+	_, imported := replay(t, nil, runnerEvent(t, relay),
+		event{"pod", "MODIFIED", fixture(t, "pod-relay.json")}, event{"executor", "DELETED", oom})
+	wantImport(t, imported, 1, "ci_job_oom_killed"+ciCheck+" 1 1797820384000\n")
+}
+
+// TestExecutorLimitFromSpec: a cluster that reports no container status
+// resources still records the executor's 4Gi limit, not the runner pod's fallback.
+func TestExecutorLimitFromSpec(t *testing.T) {
+	var p map[string]any
+	if err := json.Unmarshal(fixture(t, "executor.json"), &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range p["status"].(map[string]any)["containerStatuses"].([]any) {
+		delete(c.(map[string]any), "resources")
+	}
+	exec, _ := json.Marshal(p)
+	_, imported := replay(t, nil, runnerEvent(t, relay),
+		event{"pod", "MODIFIED", fixture(t, "pod-relay.json")}, event{"executor", "DELETED", exec})
+	wantImport(t, imported, 1, "ci_job_memory_limit_bytes"+ciCheck+" 4294967296 1797820384000\n")
+}
+
+// TestRunnerPodDeletedBeforeExecutor: the relay pod's deletion waits for the
+// executor's final status, which a repeat after a watch restart does not record again.
+func TestRunnerPodDeletedBeforeExecutor(t *testing.T) {
+	relayPod := fixture(t, "pod-relay.json")
+	s, imported := replay(t, nil, runnerEvent(t, relay), event{"pod", "MODIFIED", relayPod},
+		event{"executor", "MODIFIED", executor(t, running)}, event{"pod", "DELETED", relayPod})
+	wantImport(t, imported, 0)
+	ctx := context.Background()
+	s.handle(ctx, event{"executor", "DELETED", fixture(t, "executor.json")})
+	s.handle(ctx, event{"executor", "ADDED", fixture(t, "executor.json")})
+	s.housekeep(ctx, time.Now().Add(forgetAfter+time.Second))
+	wantImport(t, imported, 1, "ci_job_record_complete"+ciCheck+" 1 1797820384000\n")
+	if len(s.runners) != 0 {
+		t.Errorf("%d runners left", len(s.runners))
+	}
+}
+
+// TestRelayWithoutExecutor: a relay pod whose job never reached an executor
+// gets one incomplete record forgetAfter after its deletion.
+func TestRelayWithoutExecutor(t *testing.T) {
+	s, imported := replay(t, nil, runnerEvent(t, relay), event{"pod", "DELETED", fixture(t, "pod-relay.json")})
+	wantImport(t, imported, 0)
+	s.housekeep(context.Background(), time.Now().Add(forgetAfter+time.Second))
+	wantImport(t, imported, 1, "ci_job_record_complete"+ciCheck+" 0 ", "ci_job_memory_limit_bytes"+ciCheck+" 6442450944 ",
+		"ci_job_oom_killed"+ciCheck+" 0 ")
+}
+
+// TestStaleRelayWithoutExecutor: a relay pod whose job never reached an
+// executor and whose DELETED event was missed still gets one incomplete record.
+func TestStaleRelayWithoutExecutor(t *testing.T) {
+	s, imported := replay(t, nil, runnerEvent(t, relay), event{"pod", "MODIFIED", fixture(t, "pod-relay.json")})
+	s.housekeep(context.Background(), time.Now().Add(staleAfter+time.Second))
+	wantImport(t, imported, 1, "ci_job_record_complete"+ciCheck+" 0 ")
+	if len(s.runners) != 0 {
+		t.Errorf("%d runners left", len(s.runners))
+	}
+}

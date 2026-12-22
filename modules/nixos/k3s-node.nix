@@ -111,6 +111,49 @@ in
             shutdownGracePeriod = "90s";
             shutdownGracePeriodCriticalPods = "30s";
           };
+          # The kubelet caps the kubepods cgroup at capacity minus these, so
+          # pods filling up their cap reclaim among themselves instead of
+          # pushing k3s, sshd and the kernel out. Sized on the 16 GiB agents:
+          # k3s.service holds ~450 MiB anonymous plus ~16 MiB per
+          # containerd-shim; the system share covers ~700 MiB of unreclaimable
+          # kernel slab (DRBD included), nix-daemon peaks of ~700 MiB during a
+          # deploy and login sessions.
+          extraKubeletConfig = {
+            kubeReserved.memory = lib.mkDefault "1Gi";
+            systemReserved.memory = lib.mkDefault "1Gi";
+          };
+        };
+
+        # When the host side itself runs short, reclaim takes pod pages before
+        # the services that keep the node reachable. sshd.service holds the
+        # listener and the pre-auth children (a starved node times out in the
+        # banner exchange), user.slice the session after login. sshd gets a
+        # hard floor, which counts only if every ancestor has one too.
+        # NixOS ships no system.slice unit file, so a full definition here
+        # would become one, with default dependencies. A drop-in only adds
+        # these properties, as `systemctl set-property` does.
+        systemd.slices.system = {
+          overrideStrategy = "asDropin";
+          sliceConfig = {
+            MemoryMin = "64M";
+            MemoryLow = lib.removeSuffix "i" config.services.k3s.extraKubeletConfig.kubeReserved.memory;
+          };
+        };
+        systemd.slices.user.sliceConfig.MemoryLow = "256M";
+        systemd.services.sshd.serviceConfig.MemoryMin = "64M";
+
+        # Last resort against thrashing when the reserves above still run out:
+        # kill early instead of minutes of reclaim. earlyoom picks the highest
+        # oom_score, and the kubelet gives pod processes the highest
+        # oom_score_adj, so pods go first; --avoid keeps the node's own daemons
+        # out of reach regardless.
+        services.earlyoom = {
+          enable = true;
+          freeMemThreshold = 5;
+          extraArgs = [
+            "--avoid"
+            "^(k3s-server|k3s-agent|containerd|containerd-shim|sshd|sshd-session|tailscaled|iscsid|systemd.*)$"
+          ];
         };
 
         # kubelet delays shutdown with a logind inhibitor lock, which logind caps
