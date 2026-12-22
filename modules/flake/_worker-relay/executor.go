@@ -127,6 +127,7 @@ type executorParams struct {
 	Token, Pin string
 	RunnerRoot string
 	Resources  map[string]any // nil keeps the runner container's
+	Meter      map[string]any // resources of the job-meter sidecar; nil adds none
 }
 
 func list(v any) []any { l, _ := v.([]any); return l }
@@ -159,8 +160,10 @@ func hasTokenSource(vol map[string]any) bool {
 
 // executorPod derives the executor from the own pod. Copied subtrees stay
 // untyped so fields this program does not know survive. The executor runs
-// job steps, so it gets no API credentials, no init containers, none of the
-// runner container's env and only the volumes the runner container mounts.
+// job steps, so it gets no API credentials, none of the own pod's init
+// containers, none of the runner container's env and only the volumes the
+// runner container mounts. With p.Meter it gets a job-meter sidecar of its
+// own, with the executor container's image and security context.
 func executorPod(own map[string]any, p executorParams) (map[string]any, error) {
 	meta, _ := own["metadata"].(map[string]any)
 	spec, _ := own["spec"].(map[string]any)
@@ -228,6 +231,14 @@ func executorPod(own map[string]any, p executorParams) (map[string]any, error) {
 		"imagePullSecrets", "dnsPolicy", "dnsConfig")
 	if volumes != nil {
 		s["volumes"] = volumes
+	}
+	if p.Meter != nil {
+		// job-meter finds the executor's cgroup through /proc/<pid>/root of its
+		// Runner.Worker processes, so it needs the shared PID namespace.
+		m := map[string]any{"name": "job-meter", "command": []any{"job-meter"}, "restartPolicy": "Always", "resources": p.Meter}
+		copyKeys(m, c, "image", "imagePullPolicy", "securityContext")
+		s["initContainers"] = []any{m}
+		s["shareProcessNamespace"] = true
 	}
 	return map[string]any{
 		"apiVersion": "v1",
@@ -435,6 +446,13 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 			return fail(start, "WORKER_RELAY_EXECUTOR_RESOURCES: %v", err)
 		}
 	}
+	var meter map[string]any
+	if v := os.Getenv("WORKER_RELAY_METER_RESOURCES"); v != "" {
+		if err := json.Unmarshal([]byte(v), &meter); err != nil {
+			return fail(start, "WORKER_RELAY_METER_RESOURCES: %v", err)
+		}
+	}
+	resources = executorSize(body, resources)
 	exe, err := os.Executable()
 	if err != nil {
 		return fail(start, "%v", err)
@@ -471,6 +489,7 @@ func toExecutor(in *os.File, typ int32, body []byte, start time.Time) int {
 		Pin:        pin,
 		RunnerRoot: runnerRoot,
 		Resources:  resources,
+		Meter:      meter,
 	})
 	if err != nil {
 		return fail(start, "executor pod: %v", err)

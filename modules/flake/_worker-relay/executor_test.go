@@ -128,6 +128,41 @@ func TestExecutorPod(t *testing.T) {
 	}
 }
 
+func TestExecutorPodMeter(t *testing.T) {
+	var own map[string]any
+	if err := json.Unmarshal([]byte(ownPodJSON), &own); err != nil {
+		t.Fatal(err)
+	}
+	pod, err := executorPod(own, executorParams{Container: "runner", Command: "/bin/Runner.Worker",
+		Meter: map[string]any{"requests": map[string]any{"memory": "32Mi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(pod["spec"])
+	var s struct {
+		ShareProcessNamespace *bool
+		InitContainers        []map[string]any
+		Containers            []map[string]any
+	}
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.ShareProcessNamespace == nil || !*s.ShareProcessNamespace || len(s.InitContainers) != 1 {
+		t.Fatalf("spec %s", raw)
+	}
+	m := s.InitContainers[0]
+	if m["name"] != "job-meter" || m["restartPolicy"] != "Always" || m["image"] != "img:1" ||
+		fmt.Sprint(m["command"]) != "[job-meter]" || fmt.Sprint(m["resources"]) != "map[requests:map[memory:32Mi]]" {
+		t.Errorf("sidecar %v", m)
+	}
+	if fmt.Sprint(m["securityContext"]) != fmt.Sprint(s.Containers[0]["securityContext"]) || m["securityContext"] == nil {
+		t.Errorf("sidecar securityContext %v, executor %v", m["securityContext"], s.Containers[0]["securityContext"])
+	}
+	if m["env"] != nil || m["volumeMounts"] != nil {
+		t.Errorf("sidecar carries env or mounts: %v", m)
+	}
+}
+
 func TestTrimName(t *testing.T) {
 	if got := trimName(strings.Repeat("a", 49)+"-bcd", 50); got != strings.Repeat("a", 49) {
 		t.Errorf("trimName %q", got)

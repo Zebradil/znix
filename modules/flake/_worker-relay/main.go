@@ -8,7 +8,8 @@
 // scale set can carry this image before any of them switches. With
 // WORKER_RELAY_MODE=executor it reads the job, logs the job token's lifetime
 // (never the token) and hands the job to `Runner.Worker agent` in an executor
-// pod it creates (executor.go, agent.go).
+// pod it creates (executor.go, agent.go), sized by runner-sizer when it
+// answers (size.go).
 package main
 
 import (
