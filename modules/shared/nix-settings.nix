@@ -42,6 +42,9 @@ let
     { config, lib, ... }:
     let
       usingDeterminate = config.determinate.enable or false;
+      # False for a host on another nixpkgs, and under colmena's makeHive, which
+      # leaves the source unset: those build their own instance.
+      onSharedNixpkgs = config.nixpkgs.flake.source == inputs.nixpkgs.outPath;
       # NixOS's own nix module adds cache.nixos.org and its key (Determinate
       # hosts included); repeating them here would list both twice.
       withoutNixosDefaults = lib.subtractLists [
@@ -50,10 +53,17 @@ let
       ];
     in
     {
-      nixpkgs = {
-        config.allowUnfree = true;
-        overlays = [ self.overlays.default ];
-      };
+      # With `pkgs` set, NixOS still appends a host's `nixpkgs.overlays` but
+      # rejects `nixpkgs.config` with an assertion.
+      nixpkgs = lib.mkMerge [
+        (lib.mkIf onSharedNixpkgs {
+          pkgs = self.lib.pkgsFor.${config.nixpkgs.hostPlatform.system};
+        })
+        (lib.mkIf (!onSharedNixpkgs) {
+          config.allowUnfree = true;
+          overlays = [ self.overlays.default ];
+        })
+      ];
 
       nix = lib.mkMerge [
         {

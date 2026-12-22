@@ -58,4 +58,15 @@
     })
     config.flake.overlays.workarounds
   ];
+
+  # One instance per system for every host and home: packages are evaluated once
+  # and shared, where an instance per configuration repeats them for each.
+  flake.lib.pkgsFor = lib.genAttrs lib.systems.flakeExposed (
+    system:
+    import inputs.nixpkgs {
+      inherit system;
+      overlays = [ inputs.self.overlays.default ];
+      config.allowUnfree = true;
+    }
+  );
 }
