@@ -39,6 +39,15 @@ INTERNAL_SCALE="1.5"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/hyprland"
 STATE_FILE="$STATE_DIR/monitor-switch-state.json"
 
+# Held until exit. The daemon, the activation hook and the user can all call this
+# script at once; without the lock they interleave hyprctl calls and state writes.
+# Take it only after interactive input, or an open picker blocks the daemon.
+acquire_lock() {
+  mkdir -p "$STATE_DIR"
+  exec 9>"$STATE_DIR/monitor-switch.lock"
+  flock 9
+}
+
 is_real_external() {
   [[ -n ${1:-} && $1 != "$INTERNAL" && $1 != "FALLBACK" ]]
 }
@@ -81,7 +90,6 @@ save_state() {
   local mode="$2"
   local topology="${3:-$(detect_topology)}"
 
-  mkdir -p "$STATE_DIR"
   jq -n \
     --arg preset "$preset" \
     --arg mode "$mode" \
@@ -271,13 +279,17 @@ elif [[ "${1:-}" == "--pick" || $# -eq 0 ]]; then
 
   chosen=$(printf '%s\n' "${options[@]}" | fuzzel --dmenu --prompt "Monitors: ") || exit 0
   chosen=${chosen#"$active_marker"}
+  acquire_lock
   apply_preset "$chosen"
   save_state "$chosen" "manual"
 elif [[ "${1:-}" == "--reconcile" ]]; then
+  acquire_lock
   reconcile_preset true
 elif [[ "${1:-}" == "--default" ]]; then
+  acquire_lock
   reconcile_preset false
 else
+  acquire_lock
   apply_preset "$1"
   save_state "$1" "manual"
 fi
