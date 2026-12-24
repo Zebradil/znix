@@ -56,6 +56,10 @@
           # 0x400 disables Panel Replay: kernel 7.2 logs handle_hpd_irq_replay_sink DPCD read
           #       failures on eDP, suspected cause of periodic backlight dips.
           "amdgpu.dcdebugmask=0xc00"
+
+          # Blank text consoles after 60 s without input. The LUKS passphrase prompt
+          # has no idle daemon and would otherwise keep the screen lit indefinitely.
+          "consoleblank=60"
         ];
         initrd = {
           availableKernelModules = [
