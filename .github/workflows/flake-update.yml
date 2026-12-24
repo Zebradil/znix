@@ -34,7 +34,7 @@ jobs:
       # Schedule and dispatch only, so no fork can reach the self-hosted runner. The diff builds
       # go to daddy's store through the pod's NIX_CI_STORE, and are pushed to the kasha box on the
       # LAN, which mirrors up to R2; the S3 secrets are the fallback when the box token is missing.
-      runs-on: homelab
+      runs-on: ${{ vars.HOMELAB_RUNNER }}
       box-url: ${{ vars.KASHA_BOX_URL }}
       octo-sts-domain: sts.zebradil.dev
       auto-merge: true

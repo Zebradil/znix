@@ -52,8 +52,8 @@ jobs:
         aarch64-linux:ubuntu-24.04-arm
         aarch64-darwin:macos-26
       self-hosted-runner-mapping: |
-        x86_64-linux:homelab
-      self-hosted-check-runner: homelab
+        x86_64-linux:${{ vars.HOMELAB_RUNNER }}
+      self-hosted-check-runner: ${{ vars.HOMELAB_RUNNER }}
       box-url: ${{ vars.KASHA_BOX_URL }}
     secrets:
       cache-signing-key: ${{ secrets.CACHE_SIGNING_KEY }}

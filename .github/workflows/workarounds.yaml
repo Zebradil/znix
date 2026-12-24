@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   candidate:
-    runs-on: homelab
+    runs-on: ${{ vars.HOMELAB_RUNNER }}
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       has-targets: ${{ steps.matrix.outputs.has_targets }}
@@ -51,7 +51,7 @@ jobs:
         id: matrix
         env:
           RUNNER_MAPPING: |
-            x86_64-linux:homelab
+            x86_64-linux:${{ vars.HOMELAB_RUNNER }}
             aarch64-linux:ubuntu-24.04-arm
             aarch64-darwin:macos-26
         run: nix run .#workarounds -- matrix
@@ -120,7 +120,7 @@ jobs:
   propose:
     needs: [candidate, probe]
     if: ${{ always() && needs.candidate.outputs.has-targets == 'true' }}
-    runs-on: homelab
+    runs-on: ${{ vars.HOMELAB_RUNNER }}
     permissions:
       id-token: write
       # GITHUB_TOKEN fallback only; the octo-sts token carries its own permissions.
