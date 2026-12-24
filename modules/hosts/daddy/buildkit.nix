@@ -10,7 +10,7 @@ in
   # Rootless BuildKit for the homelab CI runner pods (buildx `remote` driver).
   # Clients authenticate with a certificate from a one-off CA whose key was
   # discarded after issuing; rotating means a new CA, server and client
-  # certificate (the client half lives in myks-homelab's arc-homelab secrets).
+  # certificate (the client half lives in myks-homelab's brigada secrets).
   flake.modules.nixos.daddy-buildkit =
     { config, pkgs, ... }:
     let

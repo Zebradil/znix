@@ -3,15 +3,10 @@ let
   inherit (config.flake.lib) nixSettings;
 in
 {
-  # Image for the ephemeral ARC runner pods of the homelab k3s cluster. Jobs
+  # Image for the job pods that brigada creates on the homelab k3s cluster. Jobs
   # evaluate here and send builds to daddy's store as the untrusted `nixci` user,
   # so the image carries the same Nix as daddy's daemon (both from this flake's
   # nixpkgs) and no build toolchains. No sudo: the runner user cannot escalate.
-  #
-  # Also the three tools of the job-sized-runners project: job-meter ships in
-  # the runner image, so its sidecar runs the image the pod already pulls;
-  # worker-relay replaces the runner's Runner.Worker in it; runner-sizer, which
-  # runs outside the runner pods, gets its own image.
   perSystem =
     { pkgs, ... }:
     let
@@ -19,54 +14,20 @@ in
       # nix-eval-jobs, which the workaround overlay patches.
       pkgs' = pkgs.extend config.flake.overlays.workarounds;
 
-      # The tools use the Go standard library only, hence no vendorHash.
-      goTool =
-        name:
-        pkgs'.buildGoModule {
-          pname = name;
-          version = "0.1.0";
-          src = ./_${name};
-          vendorHash = null;
-          env.CGO_ENABLED = 0;
-        };
-
-      # Native sidecar of the runner pod: samples the runner container's cgroup and
-      # leaves a per-job usage record in its termination message.
-      job-meter = goTool "job-meter";
-      # Shadow sizing controller: watches the runner pods, joins job-meter's records
-      # with the job key and writes them to VictoriaMetrics.
-      runner-sizer = goTool "runner-sizer";
-      # Stands in for the stock Runner.Worker apphost: runs it unchanged by
-      # default, or hands the job to an executor pod it creates.
-      worker-relay = goTool "worker-relay";
-
-      # The stock runner with lib/github-runner/Runner.Worker replaced by
-      # worker-relay and the stock apphost kept as Runner.Worker.stock. The
-      # Listener runs {Bin}/Runner.Worker, Bin being the folder of its own entry
-      # assembly, so lib/github-runner is copied rather than linked.
-      github-runner-worker-relay =
-        let
-          stock = pkgs'.github-runner;
-        in
-        pkgs'.runCommand "github-runner-worker-relay-${stock.version}" { } ''
-          mkdir -p $out/lib $out/bin
-          cp -r ${stock}/lib/github-runner $out/lib/
-          chmod -R u+w $out/lib/github-runner
-          ln -s ${stock}/lib/externals $out/lib/externals
-          mv $out/lib/github-runner/Runner.Worker $out/lib/github-runner/Runner.Worker.stock
-          install -m755 ${worker-relay}/bin/worker-relay $out/lib/github-runner/Runner.Worker
-          for f in $(grep -rlI ${stock} $out/lib/github-runner); do
-            sed -i "s|${stock}|$out|g" "$f"
-          done
-          for f in ${stock}/bin/*; do
-            sed "s|${stock}|$out|g" "$f" >$out/bin/$(basename "$f")
-            chmod 755 $out/bin/$(basename "$f")
-          done
-        '';
+      # Native sidecar of the job pod: samples the runner container's cgroup and
+      # leaves a usage record in its termination message. It ships in the runner
+      # image, so the sidecar runs the image the pod already pulls.
+      job-meter = pkgs'.buildGoModule {
+        pname = "job-meter";
+        version = "0.1.0";
+        src = ./_job-meter;
+        vendorHash = null; # standard library only
+        env.CGO_ENABLED = 0;
+      };
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        inherit job-meter runner-sizer worker-relay;
+        inherit job-meter;
 
         homelab-runner-image =
           let
@@ -99,7 +60,7 @@ in
                 nix-fast-build
                 # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
                 docker-client
-                github-runner-worker-relay
+                github-runner
                 job-meter
               ];
               pathsToLink = [
@@ -157,18 +118,6 @@ in
               Labels."org.opencontainers.image.source" = "https://github.com/Zebradil/znix";
             };
           };
-
-        # Static binary only: the API server's CA comes from the service account
-        # mount, and the VictoriaMetrics endpoints are plain HTTP in the cluster.
-        homelab-runner-sizer-image = pkgs'.dockerTools.buildLayeredImage {
-          name = "runner-sizer";
-          contents = [ runner-sizer ];
-          config = {
-            User = "65534:65534";
-            Entrypoint = [ "/bin/runner-sizer" ];
-            Labels."org.opencontainers.image.source" = "https://github.com/Zebradil/znix";
-          };
-        };
       };
     };
 }

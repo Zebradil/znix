@@ -1,15 +1,14 @@
-// Command job-meter runs as a native sidecar of an ARC runner pod. It samples
+// Command job-meter runs as a native sidecar of a brigada job pod. It samples
 // the runner container's cgroup (every second, the working set every 100 ms),
 // and on SIGTERM it writes one JSON
-// usage record (version 1) to the termination message, where the sizing
-// controller joins it with the job key and the pod's OOM verdict.
+// usage record (version 1) to the termination message, where brigada joins it
+// with the job key and the pod's OOM verdict.
 //
 // The pod sets shareProcessNamespace. This container sees only its own cgroup
 // at /sys/fs/cgroup, but the runner's cgroup is reachable through
 // /proc/<pid>/root/sys/fs/cgroup of any runner process.
 //
-// Part of the job-sized-runners project; the record schema is decided in the
-// KB (per-job-runner-metrics ticket).
+// The record schema is decided in the KB (per-job-runner-metrics ticket).
 package main
 
 import (

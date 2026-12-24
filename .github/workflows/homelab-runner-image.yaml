@@ -1,13 +1,11 @@
 name: Homelab runner image
 
-# Builds the images for the homelab ARC runners and, on main, publishes each as
-# <image>:{<version>,sha-<commit>,latest}: ghcr.io/zebradil/homelab-runner for the
-# runner pods (job-meter and worker-relay included) and
-# ghcr.io/zebradil/runner-sizer for the sizing controller. <version> is the
-# commit's UTC committer time as YYYY.MM.DD.HHMMSS: unique per commit and
-# ordered under Renovate's docker versioning, so myks-homelab pins it and
-# Renovate bumps it. The images are reproducible, so a run that changes nothing
-# in one re-pushes the same digest.
+# Builds the image of the homelab job pods (job-meter included) and, on main,
+# publishes it as ghcr.io/zebradil/homelab-runner:{<version>,sha-<commit>,latest}.
+# <version> is the commit's UTC committer time as YYYY.MM.DD.HHMMSS: unique per
+# commit and ordered under Renovate's docker versioning, so myks-homelab pins it
+# and Renovate bumps it. The image is reproducible, so a run that changes nothing
+# in it re-pushes the same digest.
 
 on:
   pull_request:
@@ -15,8 +13,6 @@ on:
       - flake.lock
       - modules/flake/homelab-runner.nix
       - modules/flake/_job-meter/**
-      - modules/flake/_runner-sizer/**
-      - modules/flake/_worker-relay/**
       # The image takes the workarounds overlay (see homelab-runner.nix).
       - modules/flake/workarounds/**
       - modules/flake/_workarounds/**
@@ -48,17 +44,8 @@ env:
 
 jobs:
   image:
-    name: image (${{ matrix.image }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: ghcr.io/zebradil/homelab-runner
-            package: homelab-runner-image
-          - image: ghcr.io/zebradil/runner-sizer
-            package: homelab-runner-sizer-image
     env:
-      IMAGE: ${{ matrix.image }}
+      IMAGE: ghcr.io/zebradil/homelab-runner
     if: >-
       ${{ github.event_name != 'workflow_run'
           || (github.event.workflow_run.event == 'workflow_dispatch'
@@ -75,28 +62,17 @@ jobs:
           extra-trusted-public-keys: ${{ env.CACHE_PUBLIC_KEY }}
 
       - name: Build image
-        run: nix build -L .#packages.x86_64-linux.${{ matrix.package }}
+        run: nix build -L .#packages.x86_64-linux.homelab-runner-image
 
-      # job-meter must write its record on SIGTERM even with no runner process to read.
+      # brigada starts /bin/Runner.Worker. job-meter must write its record on SIGTERM even with no runner process to read.
       - name: Smoke runner image
-        if: matrix.package == 'homelab-runner-image'
         run: |
           set -euo pipefail
           image=$(docker load <result | sed -n 's/^Loaded image: //p')
           docker run --rm "$image" bash -c '
-            nix --version && Runner.Listener --version && id && ! command -v sudo &&
+            nix --version && Runner.Listener --version && test -x /bin/Runner.Worker && id && ! command -v sudo &&
             JOB_METER_OUT=/tmp/record timeout --preserve-status -s TERM 1 job-meter &&
             jq -e ".v == 1" /tmp/record'
-
-      # Outside a cluster runner-sizer stops at the missing service account, which shows the binary runs.
-      - name: Smoke runner-sizer image
-        if: matrix.package == 'homelab-runner-sizer-image'
-        run: |
-          set -euo pipefail
-          image=$(docker load <result | sed -n 's/^Loaded image: //p')
-          if out=$(docker run --rm "$image" 2>&1); then echo "runner-sizer exited 0" >&2; exit 1; fi
-          echo "$out"
-          grep -qF serviceaccount/ca.crt <<<"$out"
 
       # Docker's credential store: actions/attest reads it to push the attestation, skopeo falls back to it.
       - name: Log in to GHCR
