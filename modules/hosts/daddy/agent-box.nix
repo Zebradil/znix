@@ -160,7 +160,11 @@
       };
     in
     {
-      imports = [ inputs.microvm.nixosModules.host ];
+      imports = [
+        inputs.microvm.nixosModules.host
+        # The VMs run from daddy's store, so daddy fetches their agent packages.
+        inputs.self.modules.nixos.llm-agents-cache
+      ];
 
       microvm.vms = lib.mapAttrs (name: vm: {
         specialArgs = {

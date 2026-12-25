@@ -23,6 +23,7 @@
         hyprland
         impermanence
         laptop
+        llm-agents-cache
         locale
         metrics-push
         nix-builder-client

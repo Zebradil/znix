@@ -8,7 +8,19 @@ let
     n: v: n != "self" && n != "nixpkgs" && inputs.nixpkgs.lib.isType "flake" v
   ) inputs;
 
-  # Shared nix settings values, reusable across platforms
+  # Prebuilt llm-agents.nix packages (claude-code, codex, grok, opencode).
+  # claude-code sets __noChroot on darwin, so a sandboxed Nix can only
+  # substitute it.
+  llmAgentsCache = {
+    substituters = [ "https://cache.numtide.com?priority=60" ];
+    trusted-public-keys = [
+      "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
+    ];
+  };
+
+  # Shared nix settings values, reusable across platforms. Complete on purpose:
+  # darwin, downstream flakes and the CI runner image all handle agent packages.
+  # NixOS hosts get llmAgentsCache only by importing `llm-agents-cache`.
   nixSettings = {
     experimental-features = [
       "nix-command"
@@ -24,10 +36,8 @@ let
       # Explicitly prioritize LAN cache over remote one with priority parameters.
       "https://znix.zebradil.dev?priority=50"
       "https://kasha.lan.zebradil.dev?priority=10"
-      # Prebuilt llm-agents.nix packages. claude-code sets __noChroot on darwin,
-      # so a sandboxed Nix can only substitute it.
-      "https://cache.numtide.com?priority=60"
-    ];
+    ]
+    ++ llmAgentsCache.substituters;
     # Full list (not extra-trusted-public-keys), same reason as substituters above
     trusted-public-keys = [
       "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="
@@ -35,8 +45,8 @@ let
       # kasha's CI signs its published builds with its own key, so hosts can
       # substitute kasha instead of building it.
       "kasha-ci-1:KNW/sz+Zz800U/IFZ38vH5rvlHtM3Fb0Q/wmDJquG+U="
-      "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
-    ];
+    ]
+    ++ llmAgentsCache.trusted-public-keys;
     # Bounds the off-LAN tax: the box connection fails this fast on roaming
     # hosts before nix tries the next substituter.
     connect-timeout = 5;
@@ -84,8 +94,12 @@ let
           # to /etc/nix/nix.custom.conf which is included by Determinate Nixd.
           settings = {
             inherit (nixSettings) connect-timeout warn-dirty;
-            substituters = withoutNixosDefaults nixSettings.substituters;
-            trusted-public-keys = withoutNixosDefaults nixSettings.trusted-public-keys;
+            substituters = withoutNixosDefaults (
+              lib.subtractLists llmAgentsCache.substituters nixSettings.substituters
+            );
+            trusted-public-keys = withoutNixosDefaults (
+              lib.subtractLists llmAgentsCache.trusted-public-keys nixSettings.trusted-public-keys
+            );
           };
         }
         (lib.mkIf (!usingDeterminate) {
@@ -126,6 +140,7 @@ in
   flake = {
     lib.nixSettings = nixSettings;
     modules.nixos.nix-settings = nixosModule;
+    modules.nixos.llm-agents-cache.nix.settings = llmAgentsCache;
     modules.darwin.nix-settings = darwinModule;
   };
 }
