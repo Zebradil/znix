@@ -29,11 +29,13 @@ let
           priority = 10;
           url = "https://cache.nixos.org";
         };
-        numtide = {
-          priority = 20;
-          url = "https://cache.numtide.com";
-        };
       };
+    };
+    # Its own tier: sito ranks upstreams within a tier by latency, and numtide
+    # also serves nixpkgs paths, which should come from cache.nixos.org.
+    llm-agents = {
+      priority = 30;
+      upstreams.numtide.url = "https://cache.numtide.com";
     };
   };
 
