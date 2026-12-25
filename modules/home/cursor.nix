@@ -96,9 +96,6 @@
         builtins.toJSON (lib.mapAttrs (_: mkCursorMcp) mcpServers)
       );
 
-      agent = pkgs.writeShellScriptBin "agent" ''
-        exec ${pkgs.cursor-cli}/bin/cursor-agent --plugin-dir "$HOME/${pluginDir}" "$@"
-      '';
       # Copy just this file into the store: embedding a subpath of assetsRoot
       # would pin the whole flake source. Wrap PATH so Cursor's spawn (no login
       # shell) still finds jq and git.
@@ -128,8 +125,7 @@
 
       config = lib.mkIf cfg.enable {
         home.packages = lib.optionals cfg.installDesktopApp [ pkgs.code-cursor ] ++ [
-          pkgs.cursor-cli
-          agent
+          pkgs.grok
         ];
 
         home.file = lib.mkMerge [
@@ -151,6 +147,13 @@
               assetsRoot + "/commands/renovate-sweep.md"
             );
             ".cursor/statusline-command.sh".source = statusline;
+            # Grok ignores a plugin's rules, and its --plugin-dir flag breaks
+            # subcommands such as `login`, so give it the plugin's content at
+            # paths it scans. Linking the directory covers rules other modules add.
+            ".cursor/rules".source =
+              config.lib.file.mkOutOfStoreSymlink "${config.home.homeDirectory}/${pluginDir}/rules";
+            ".grok/agents/renovate-red.md".source = mkCursorMd (assetsRoot + "/agents/renovate-red.md");
+            ".grok/commands/renovate-sweep.md".source = mkCursorMd (assetsRoot + "/commands/renovate-sweep.md");
           }
         ];
 
@@ -193,7 +196,10 @@
         );
 
         home.persistence."/persist" = lib.mkIf (config.znix.impermanence.enable or false) {
-          directories = [ ".cursor" ];
+          directories = [
+            ".cursor"
+            ".grok"
+          ];
         };
       };
     };

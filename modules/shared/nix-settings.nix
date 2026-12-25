@@ -24,6 +24,9 @@ let
       # Explicitly prioritize LAN cache over remote one with priority parameters.
       "https://znix.zebradil.dev?priority=50"
       "https://kasha.lan.zebradil.dev?priority=10"
+      # Prebuilt llm-agents.nix packages. claude-code sets __noChroot on darwin,
+      # so a sandboxed Nix can only substitute it.
+      "https://cache.numtide.com?priority=60"
     ];
     # Full list (not extra-trusted-public-keys), same reason as substituters above
     trusted-public-keys = [
@@ -32,6 +35,7 @@ let
       # kasha's CI signs its published builds with its own key, so hosts can
       # substitute kasha instead of building it.
       "kasha-ci-1:KNW/sz+Zz800U/IFZ38vH5rvlHtM3Fb0Q/wmDJquG+U="
+      "niks3.numtide.com-1:DTx8wZduET09hRmMtKdQDxNNthLQETkc/yaX7M4qK0g="
     ];
     # Bounds the off-LAN tax: the box connection fails this fast on roaming
     # hosts before nix tries the next substituter.

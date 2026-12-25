@@ -46,8 +46,12 @@
         agents = inputs.llm-agents.packages.${final.stdenv.hostPlatform.system};
       in
       {
-        inherit (agents) claude-code codex opencode;
-        cursor-cli = agents.cursor-agent;
+        inherit (agents)
+          claude-code
+          codex
+          grok
+          opencode
+          ;
       }
     )
     (final: _prev: {

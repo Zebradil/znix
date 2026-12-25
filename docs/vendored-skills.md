@@ -40,8 +40,10 @@ source — `vendir sync` rewrites the tree and the modules pick it up. Cursor
 excludes skills without compatible runtime support; see issue #113.
 
 Cursor loads the local `znix` plugin from `~/.cursor/plugins/local/znix`; reload
-or restart Cursor after a Home Manager switch. The `agent` wrapper loads that
-same plugin for Cursor Agent CLI sessions.
+or restart Cursor after a Home Manager switch. The CLI is Grok Build (`grok`,
+also installed as `agent` and `cursor-agent`). It reads `~/.cursor/skills` and
+`~/.cursor/mcp.json` directly, the plugin's rules through the `~/.cursor/rules`
+link, and its own copies of the agent and command under `~/.grok`.
 
 `ponytail` is consumed differently: `modules/home/{claude,opencode}/ponytail.nix`
 and `modules/home/cursor.nix` reference `inputs.self + "/vendor/ponytail/..."`

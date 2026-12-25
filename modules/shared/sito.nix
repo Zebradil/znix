@@ -3,7 +3,7 @@ let
   # Roaming substituter selection (kasha's deferred "selection shim", now its
   # own project): nix talks only to sito on localhost, and sito routes each
   # request to the best reachable upstream — kasha box on the LAN, remote
-  # cache elsewhere, cache.nixos.org as the last tier. Replaces the static
+  # cache elsewhere, the public caches as the last tier. Replaces the static
   # list + connect-timeout approach that made off-LAN builds crawl.
   #
   # Named so a host can add an upstream to an existing tier, e.g.
@@ -24,7 +24,16 @@ let
     };
     public = {
       priority = 20;
-      upstreams.nixos.url = "https://cache.nixos.org";
+      upstreams = {
+        nixos = {
+          priority = 10;
+          url = "https://cache.nixos.org";
+        };
+        numtide = {
+          priority = 20;
+          url = "https://cache.numtide.com";
+        };
+      };
     };
   };
 
