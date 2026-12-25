@@ -1,6 +1,6 @@
 ---
 name: grafana-sandbox
-description: Test a Grafana dashboard in the live homelab Grafana (grafana.zebradil.dev) with `grafana-sandbox` - upload a draft from a JSON file, screenshot it, delete it. Use when creating or changing a homelab dashboard, or before starting a local Grafana to preview one.
+description: Test a Grafana dashboard in the live homelab Grafana with `grafana-sandbox` - upload a draft from a JSON file, screenshot it, delete it. Use when creating or changing a homelab dashboard, or before starting a local Grafana to preview one.
 allowed-tools: Bash(grafana-sandbox *)
 ---
 
