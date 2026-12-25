@@ -23,6 +23,7 @@ _: {
           (pkgs.writeShellApplication {
             name = "grafana-sandbox";
             runtimeInputs = [
+              pkgs.coreutils
               pkgs.curl
               pkgs.jq
             ];

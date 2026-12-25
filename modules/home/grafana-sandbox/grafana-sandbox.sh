@@ -34,23 +34,29 @@ die() {
     exit 1
 }
 
-# Grafana accepts at most 40 characters. The character check also keeps "../"
-# out of the request path.
+# Grafana accepts at most 40 characters, so a longer UID ends in a hash that keeps
+# it unique. The character check also keeps "../" out of the request path.
 draft_uid() {
     [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid dashboard UID: '$1'"
     local uid=sandbox-${1#sandbox-}
-    echo "${uid:0:40}"
+    if ((${#uid} > 40)); then
+        local hash
+        hash=$(sha256sum <<<"$uid")
+        uid=${uid:0:31}-${hash:0:8}
+    fi
+    echo "$uid"
 }
 
 # api OUTPUT PATH [CURL_ARG...]: saves the response to OUTPUT, prints it on failure.
 api() {
-    local out=$1 path=$2 token
+    local out=$1 path=$2 token status
     shift 2
     token=$(cat "${GRAFANA_SANDBOX_TOKEN_FILE:?is not set}") || die "cannot read the Grafana token"
     # A file descriptor keeps the token out of the process list.
-    curl --silent --show-error --fail-with-body --output "$out" "$url$path" \
-        --header @<(printf 'Authorization: Bearer %s\n' "$token") "$@" ||
-        die "$path failed: $(cat "$out")"
+    status=$(curl --silent --show-error --write-out '%{http_code}' --output "$out" "$url$path" \
+        --header @<(printf 'Authorization: Bearer %s\n' "$token") "$@") || die "$path failed"
+    # An expired token can get a redirect to the login page.
+    [[ $status == 2* ]] || die "$path failed: HTTP $status $(cat "$out")"
 }
 
 push() {
@@ -60,6 +66,8 @@ push() {
     version=$(jq -r '.apiVersion // ""' "$file")
     local args=(--max-time 30 --header 'Content-Type: application/json' --data-binary "@$tmp/body")
     if [[ $version ]]; then
+        # It becomes part of the request path.
+        [[ $version =~ ^dashboard\.grafana\.app/v[0-9a-z]+$ ]] || die "unsupported apiVersion: '$version'"
         jq --arg uid "$uid" --arg folder "$folder" \
             '.metadata = {name: $uid, annotations: {"grafana.app/folder": $folder}}' "$file" >"$tmp/body"
         api "$tmp/out" "/apis/$version/namespaces/default/dashboards/$uid" --request PUT "${args[@]}"
@@ -81,8 +89,6 @@ shot() {
         args+=(--data-urlencode "$param")
     done
     api "$tmp/out" "/render/d/$uid" --max-time 90 --get "${args[@]}"
-    # An expired token gets a redirect to the login page, which curl counts as success.
-    [[ $(head -c 4 "$tmp/out" | tail -c 3) == PNG ]] || die "Grafana returned no image for $uid"
     cp "$tmp/out" "$png"
     echo "$png"
 }
@@ -98,8 +104,10 @@ self_test() {
     # shellcheck disable=SC2329 # called by api
     curl() {
         printf '%s\n' "$@" >"$tmp/args"
-        printf '\x89PNG' >"$tmp/out"
+        echo response >"$tmp/out"
+        echo "$http_code"
     }
+    local http_code=200
     sent() { grep -qxF -- "$1" "$tmp/args" || die "self-test: '$1' not sent"; }
     body() { jq -e "$1" "$tmp/body" >/dev/null || die "self-test: body does not match $1"; }
     echo token >"$tmp/token"
@@ -123,12 +131,24 @@ self_test() {
     delete sandbox-x >/dev/null
     sent "$url/api/dashboards/uid/sandbox-x"
 
+    local long=kubernetes-compute-resources-namespace
+    [[ $(draft_uid $long-a) != "$(draft_uid $long-b)" ]] || die "self-test: long UIDs share a draft"
+    [[ $(draft_uid "$(draft_uid $long-a)") == "$(draft_uid $long-a)" ]] || die "self-test: draft UID is not stable"
+
+    http_code=302
+    if (delete x) 2>/dev/null; then die "self-test: accepted a redirect"; fi
+
     rm "$tmp/args"
+    local version
+    for version in dashboard.grafana.app/../v2 '../api/folders/x?' folder.grafana.app/v1; do
+        jq -n --arg v "$version" '{apiVersion: $v, metadata: {name: "x"}}' >"$tmp/in"
+        if (push "$tmp/in") 2>/dev/null; then die "self-test: accepted apiVersion '$version'"; fi
+    done
     local uid
     for uid in ../folders/x a/b ''; do
         if (delete "$uid") 2>/dev/null; then die "self-test: accepted UID '$uid'"; fi
     done
-    [[ ! -e $tmp/args ]] || die "self-test: sent a request for an invalid UID"
+    [[ ! -e $tmp/args ]] || die "self-test: sent a request for an invalid UID or apiVersion"
     echo "grafana-sandbox: self-test ok"
 }
 
