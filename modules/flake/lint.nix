@@ -42,6 +42,7 @@
             if bash ${inputs.self}/modules/nixos/k3s-reboot-required.sh gen/b gen/a; then exit 1; fi
             bash ${inputs.self}/modules/nixos/k3s-reboot-required.sh gen/c gen/a
             bash ${inputs.self}/modules/home/alertmanager/am-alerts.sh --self-test
+            bash ${inputs.self}/modules/home/grafana-sandbox/grafana-sandbox.sh --self-test
             # Fixtures for all three transcript stores: the tripwire for the next
             # Claude Code log change, Cursor JSONL change, or opencode migration.
             python3 ${inputs.self}/modules/home/session-export/session-export.py --selftest
