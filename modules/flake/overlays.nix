@@ -46,12 +46,13 @@
         agents = inputs.llm-agents.packages.${final.stdenv.hostPlatform.system};
       in
       {
-        inherit (agents)
-          claude-code
-          codex
-          grok
-          opencode
-          ;
+        inherit (agents) codex grok;
+        # Darwin publishing builds with sandbox = true, which rejects __noChroot.
+        claude-code = agents.claude-code.overrideAttrs { __noChroot = false; };
+        # The version check needs /usr/share/icu, which the Darwin sandbox hides.
+        opencode = agents.opencode.overrideAttrs (
+          _: lib.optionalAttrs final.stdenv.hostPlatform.isDarwin { dontVersionCheck = true; }
+        );
       }
     )
     (final: _prev: {
