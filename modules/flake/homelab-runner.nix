@@ -13,22 +13,9 @@ in
       # perSystem pkgs is plain nixpkgs; the image ships nix-fast-build and
       # nix-eval-jobs, which the workaround overlay patches.
       pkgs' = pkgs.extend config.flake.overlays.workarounds;
-
-      # Native sidecar of the job pod: samples the runner container's cgroup and
-      # leaves a usage record in its termination message. It ships in the runner
-      # image, so the sidecar runs the image the pod already pulls.
-      job-meter = pkgs'.buildGoModule {
-        pname = "job-meter";
-        version = "0.1.0";
-        src = ./_job-meter;
-        vendorHash = null; # standard library only
-        env.CGO_ENABLED = 0;
-      };
     in
     {
       packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-        inherit job-meter;
-
         homelab-runner-image =
           let
             uid = "1001";
@@ -61,7 +48,6 @@ in
                 # Image builds go to a remote BuildKit (buildx `remote` driver); there is no daemon here.
                 docker-client
                 github-runner
-                job-meter
               ];
               pathsToLink = [
                 "/bin"
