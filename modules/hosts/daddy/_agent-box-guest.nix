@@ -166,6 +166,9 @@ in
   environment.systemPackages = with pkgs; [
     curl
     fd
+    (callPackage ../../home/grafana-sandbox/_package.nix {
+      env.GRAFANA_SANDBOX_API = "http://${vm.hostAddress}:${toString vm.grafanaProxyPort}";
+    })
     (writeShellScriptBin "gh" ''
       GH_TOKEN=$(cat ${githubTokenFile})
       export GH_TOKEN

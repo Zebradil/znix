@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 #
 # Uploads, renders and deletes dashboard drafts in the "Agent sandbox" folder of
-# the homelab Grafana. The service account behind $GRAFANA_SANDBOX_TOKEN_FILE can
-# write to that folder only, so Grafana itself rejects anything outside it.
+# the homelab Grafana. The service account can write to that folder only, so
+# Grafana itself rejects anything outside it.
+#
+# $GRAFANA_SANDBOX_TOKEN_FILE holds its token. On the agent box it is unset and
+# $GRAFANA_SANDBOX_API points at a proxy that adds the token.
 
 set -euo pipefail
 # Without this, bash ignores failures inside $(...).
 shopt -s inherit_errexit
 
 url=https://grafana.lan.zebradil.dev
+api_url=${GRAFANA_SANDBOX_API:-$url}
 folder=eg8d6gfjqh9fkf
 
 usage() {
@@ -44,12 +48,15 @@ draft_uid() {
 
 # api OUTPUT PATH [CURL_ARG...]: saves the response to OUTPUT, prints it on failure.
 api() {
-    local out=$1 path=$2 token
+    local out=$1 path=$2 token auth=''
     shift 2
-    token=$(cat "${GRAFANA_SANDBOX_TOKEN_FILE:?is not set}") || die "cannot read the Grafana token"
+    if [[ ${GRAFANA_SANDBOX_TOKEN_FILE:-} ]]; then
+        token=$(cat "$GRAFANA_SANDBOX_TOKEN_FILE") || die "cannot read the Grafana token"
+        auth="Authorization: Bearer $token"
+    fi
     # A file descriptor keeps the token out of the process list.
-    curl --silent --show-error --fail-with-body --output "$out" "$url$path" \
-        --header @<(printf 'Authorization: Bearer %s\n' "$token") "$@" ||
+    curl --silent --show-error --fail-with-body --output "$out" "$api_url$path" \
+        --header @<(printf '%s\n' "$auth") "$@" ||
         die "$path failed: $(cat "$out")"
 }
 
@@ -108,20 +115,20 @@ self_test() {
     echo '{"apiVersion": "dashboard.grafana.app/v2", "metadata": {"name": "x"}}' >"$tmp/in"
     push "$tmp/in" >/dev/null
     sent PUT
-    sent "$url/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/sandbox-x"
+    sent "$api_url/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/sandbox-x"
     body '.metadata | .name == "sandbox-x" and .annotations["grafana.app/folder"] != null'
 
     echo '{"id": 7, "uid": "d11cb5b1-cb9b-47a9-98a6-94cc40fbc0a6"}' >"$tmp/in"
     push "$tmp/in" >/dev/null
-    sent "$url/api/dashboards/db"
+    sent "$api_url/api/dashboards/db"
     body '.dashboard.id == null and (.dashboard.uid | startswith("sandbox-") and length == 40) and .folderUid != null'
 
     shot x "$tmp/png" from=now-1h >/dev/null
-    sent "$url/render/d/sandbox-x"
+    sent "$api_url/render/d/sandbox-x"
     sent from=now-1h
 
     delete sandbox-x >/dev/null
-    sent "$url/api/dashboards/uid/sandbox-x"
+    sent "$api_url/api/dashboards/uid/sandbox-x"
 
     rm "$tmp/args"
     local uid
