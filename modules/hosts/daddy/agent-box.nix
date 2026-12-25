@@ -8,7 +8,8 @@
   # Agent box: microVMs that run AI coding agents unattended, one VM per
   # permission profile. Root inside a VM is not root here; the VM reaches the
   # internet but not the LAN, the tailnet or daddy itself, except DNS to
-  # daddy, ICMP to the LAN and the k3s API (see the egress chain).
+  # daddy, ICMP to the LAN, the k3s API (see the egress chain) and dashboard
+  # drafts in Grafana through a proxy on daddy.
   flake.modules.nixos.daddy-agent-box =
     {
       config,
@@ -47,6 +48,7 @@
       };
       lanUplink = "enp6s0";
       k3sApi = "192.168.0.100";
+      grafanaProxyPort = 3000;
 
       # GitHub App zebradil-agent-box, owned by Zebradil and installed on the
       # repos agents may touch. Its key stays here: inside a VM it would mint
@@ -142,6 +144,7 @@
             # Network debugging on the LAN.
             iptables -w -t mangle -A "$chain" -p icmp -d 192.168.0.0/16 -j RETURN
             iptables -w -t mangle -A "$chain" -p tcp -d ${k3sApi} --dport 6443 -j RETURN
+            iptables -w -t mangle -A "$chain" -p tcp -d ${hostAddress} --dport ${toString grafanaProxyPort} -j RETURN
             for net in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 \
               192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
               iptables -w -t mangle -A "$chain" -d "$net" -j DROP
@@ -163,7 +166,7 @@
         specialArgs = {
           inherit inputs;
           vm = vm // {
-            inherit name hostAddress;
+            inherit name hostAddress grafanaProxyPort;
             shareDir = shareDir name;
           };
         };
@@ -191,9 +194,44 @@
         _: vm:
         lib.nameValuePair vm.id {
           allowedUDPPorts = [ 53 ];
-          allowedTCPPorts = [ 53 ];
+          allowedTCPPorts = [
+            53
+            grafanaProxyPort
+          ];
         }
       ) vms;
+
+      # Grafana for `grafana-sandbox` in the VMs. Its address is the k3s ingress,
+      # which serves every LAN app by Host header, so the egress chain cannot
+      # open it for Grafana alone. The token stays here; Grafana limits it to
+      # the "Agent sandbox" folder, and the paths leave out the rest of the API.
+      # No `bind`: the VMs' taps, which hold hostAddress, may come up after
+      # caddy. The firewall opens the port on the taps only.
+      services.caddy = {
+        enable = true;
+        environmentFile = config.sops.templates.agent-box-grafana-env.path;
+        virtualHosts."http://:${toString grafanaProxyPort}".extraConfig = ''
+          @drafts path /api/dashboards/db /api/dashboards/uid/sandbox-* /apis/dashboard.grafana.app/*/namespaces/default/dashboards/sandbox-* /render/d/sandbox-*
+          handle @drafts {
+            reverse_proxy https://grafana.lan.zebradil.dev {
+              header_up Host {upstream_hostport}
+              header_up Authorization "Bearer {env.GRAFANA_SANDBOX_TOKEN}"
+              header_up -Cookie
+            }
+          }
+          handle {
+            respond "not available from the agent box" 403
+          }
+        '';
+      };
+      sops.secrets.agent-box-grafana-token = {
+        sopsFile = ../../../secrets/homelab-grafana.yaml;
+        key = "token";
+      };
+      sops.templates.agent-box-grafana-env = {
+        content = "GRAFANA_SANDBOX_TOKEN=${config.sops.placeholder.agent-box-grafana-token}";
+        restartUnits = [ "caddy.service" ];
+      };
 
       # The VMs' resolver, so every query lands in the journal per client
       # address (journalctl -u dnsmasq).

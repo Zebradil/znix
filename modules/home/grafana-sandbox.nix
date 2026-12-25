@@ -20,15 +20,8 @@ _: {
         };
 
         home.packages = [
-          (pkgs.writeShellApplication {
-            name = "grafana-sandbox";
-            runtimeInputs = [
-              pkgs.coreutils
-              pkgs.curl
-              pkgs.jq
-            ];
-            runtimeEnv.GRAFANA_SANDBOX_TOKEN_FILE = token.path;
-            text = builtins.readFile ./grafana-sandbox/grafana-sandbox.sh;
+          (pkgs.callPackage ./grafana-sandbox/_package.nix {
+            env.GRAFANA_SANDBOX_TOKEN_FILE = token.path;
           })
         ];
       };

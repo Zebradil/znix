@@ -51,5 +51,5 @@ sops secrets/hosts/tuxedo/ssh_host_ed25519.key
 | `secrets/hosts/tuxedo/ssh_host_ed25519.key` | Host SSH private key                                                                                   |
 | `secrets/hosts/lenovo/ssh_host_ed25519.key` | Pre-generated host SSH private key for nixos-anywhere (see [hosts/lenovo.md](hosts/lenovo.md))         |
 | `secrets/hosts/lenovo.yaml`                 | `alis-password` (hash)                                                                                 |
-| `secrets/homelab-grafana.yaml`              | `token`: Grafana service account `grafana-mcp`, for `grafana-sandbox`                                  |
+| `secrets/homelab-grafana.yaml`              | `token`: Grafana service account `grafana-mcp`, for `grafana-sandbox` and the agent box Grafana proxy  |
 | `secrets/cache.yaml`                        | `CACHE_S3_URL`, `SIGNING_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (see [cache.md](cache.md)) |
