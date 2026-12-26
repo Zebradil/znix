@@ -9,7 +9,8 @@ _: {
     let
       fontFamily =
         if isDarwin then "family='IosevkaTerm Nerd Font Mono'" else "family='IosevkaTerm Nerd Font'";
-      fontSize = if isDarwin then 18.0 else 12.0;
+      # kitty assumes 72 DPI on macOS and 96 on Linux: both sizes are 18px at scale 1.
+      fontSize = if isDarwin then 18.0 else 13.5;
       tabMod = if isDarwin then "cmd" else "ctrl";
       themeDir = "${pkgs.kitty-themes}/share/kitty-themes/themes";
       themes = {
@@ -34,6 +35,10 @@ _: {
         };
         settings = {
           italic_font = "${fontFamily} style='Light Italic'";
+
+          # kitty's macOS default. The Linux default (1.0 0) leaves the Light
+          # weight too thin on a low-DPI monitor.
+          text_composition_strategy = "1.7 30";
 
           scrollback_lines = 10000;
           # enable_audio_bell = false;

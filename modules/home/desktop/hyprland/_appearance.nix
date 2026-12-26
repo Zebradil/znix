@@ -25,8 +25,9 @@
         flavor = "mocha";
       };
     };
+    # Firefox renders CSS `system-ui` with this font, so it must be proportional.
     font = {
-      name = "IosevkaTerm Nerd Font";
+      name = "Inter";
       size = 11;
     };
   };

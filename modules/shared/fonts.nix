@@ -12,7 +12,9 @@ let
   nixosFonts =
     { pkgs, ... }:
     {
+      fonts.packages = [ pkgs.inter ];
       fonts.fontconfig.defaultFonts = {
+        sansSerif = [ "Inter" ];
         monospace = [
           "IosevkaTerm Nerd Font"
           "Noto Color Emoji"
