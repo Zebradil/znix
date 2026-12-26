@@ -36,9 +36,9 @@ _: {
         settings = {
           italic_font = "${fontFamily} style='Light Italic'";
 
-          # kitty's macOS default. The Linux default (1.0 0) leaves the Light
-          # weight too thin on a low-DPI monitor.
-          text_composition_strategy = "1.7 30";
+          # Between kitty's Linux default (1.0 0), too thin for the Light weight
+          # on a low-DPI monitor, and its macOS default (1.7 30), too thick.
+          text_composition_strategy = if isDarwin then "platform" else "1.4 15";
 
           scrollback_lines = 10000;
           # enable_audio_bell = false;

@@ -27,12 +27,15 @@
     };
     # Firefox renders CSS `system-ui` with this font, so it must be proportional.
     font = {
-      name = "Inter";
+      name = "Iosevka Aile";
       size = 11;
     };
   };
 
-  dconf.settings."org/gnome/desktop/interface".color-scheme = "prefer-dark";
+  dconf.settings."org/gnome/desktop/interface" = {
+    color-scheme = "prefer-dark";
+    font-antialiasing = "rgba";
+  };
 
   systemd.user.services.polkit-gnome-authentication-agent-1 = {
     Unit = {
