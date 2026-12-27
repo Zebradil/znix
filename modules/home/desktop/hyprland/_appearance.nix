@@ -27,7 +27,7 @@
     };
     # Firefox renders CSS `system-ui` with this font, so it must be proportional.
     font = {
-      name = "Iosevka Aile";
+      name = "Roboto";
       size = 11;
     };
   };

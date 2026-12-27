@@ -12,8 +12,9 @@ let
   nixosFonts =
     { pkgs, ... }:
     {
-      # Aile is Iosevka's proportional variant.
-      fonts.packages = [ (pkgs.iosevka-bin.override { variant = "Aile"; }) ];
+      # UI font, picked in a blind comparison at 14px on a 1440p monitor. Next
+      # best, in order: Inter, Fira Sans, Noto Sans, Geist.
+      fonts.packages = [ pkgs.roboto ];
       # Low-DPI monitors have too few pixels for grayscale small text.
       fonts.fontconfig.subpixel.rgba = "rgb";
       # GitHub lists Helvetica and Liberation Mono before the generic families,
@@ -28,12 +29,12 @@ let
           </alias>
           <alias binding="same">
             <family>Helvetica</family>
-            <prefer><family>Iosevka Aile</family></prefer>
+            <prefer><family>Roboto</family></prefer>
           </alias>
         </fontconfig>
       '';
       fonts.fontconfig.defaultFonts = {
-        sansSerif = [ "Iosevka Aile" ];
+        sansSerif = [ "Roboto" ];
         monospace = [
           "IosevkaTerm Nerd Font"
           "Noto Color Emoji"
