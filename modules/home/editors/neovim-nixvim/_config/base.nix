@@ -41,6 +41,7 @@
     smartcase = true; # Override 'ignorecase' when the search pattern contains uppercase letters
 
     # -- Behavior --
+    exrc = true; # Run a project's .nvim.lua once it is approved with :trust
     splitbelow = true; # Open horizontal splits below the current window
     splitright = true; # Open vertical splits to the right of the current window
     undofile = true; # Persist undo history to disk so it survives between sessions

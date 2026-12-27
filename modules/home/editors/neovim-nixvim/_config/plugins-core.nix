@@ -48,7 +48,6 @@
           python
           rust
           starlark
-          svelte
           terraform
           toml
           vim
@@ -143,7 +142,6 @@
         markdown_oxide.enable = true;
         basedpyright.enable = true;
         ruff.enable = true;
-        svelte.enable = true;
         terraformls.enable = true;
         tflint.enable = true;
         rust_analyzer = {
