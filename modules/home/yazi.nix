@@ -5,7 +5,6 @@ _: {
       programs.yazi = {
         enable = true;
         enableZshIntegration = true;
-        enableNushellIntegration = true;
 
         # Preview backends yazi shells out to: video thumbnails, PDF first-page
         # render, archive listing. Missing binary = blank preview pane, so they

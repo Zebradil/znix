@@ -183,10 +183,6 @@
     # TUI
     lazygit
 
-    # Nushell
-    nushell
-    nufmt
-
     # Runtime
     nodejs_22
     ripgrep

@@ -44,7 +44,6 @@
           markdown
           markdown_inline
           nix
-          nu
           pkl
           python
           rust
@@ -142,7 +141,6 @@
         emmet_language_server.enable = true;
         html.enable = true;
         markdown_oxide.enable = true;
-        nushell.enable = true;
         basedpyright.enable = true;
         ruff.enable = true;
         svelte.enable = true;
@@ -191,7 +189,6 @@
           sh = [ "shfmt" ];
           bash = [ "shfmt" ];
           zsh = [ "shfmt" ];
-          nu = [ "nufmt" ];
           yaml = [ "oxfmt" ];
           markdown = [ "oxfmt" ];
           html = [ "oxfmt" ];
