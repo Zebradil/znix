@@ -52,7 +52,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
 
 ## Decided
 
-- **Build & deploy**: build on `tuxedo` via binfmt aarch64 emulation, deploy
+- **Build & deploy**: run on `tuxedo`, which offloads aarch64 to `daddy`; deploy
   with `nixos-rebuild switch --flake .#toddler --target-host toddler
   --build-host tuxedo --use-remote-sudo`. No deploy-rs/colmena. kasha cache
   absorbs rebuild cost.
@@ -106,7 +106,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
       Endpoint has to advertise from it (see DEFER-7).
 - **CI**: no `ciBuilds` entry for toddler initially (hand-listed in
   `modules/flake/ci.nix`; adding a host does not auto-break CI). Build/verify
-  locally on tuxedo via binfmt. Add an `aarch64-linux.toddler-build` entry
+  from tuxedo, offloaded to daddy. Add an `aarch64-linux.toddler-build` entry
   later if desired (needs qemu on the runner).
 
 ## Module layout (planned)
@@ -131,7 +131,7 @@ recorded in [ADR 0001](../adr/0001-toddler-appliance-host.md).
 
 1. **Prep**: back up old card offline; note it stays as rollback. Copy
    `AdGuardHome.yaml` values into the declarative config (done during build).
-2. **Build**: on tuxedo, `nix flake check` + build toddler toplevel via binfmt.
+2. **Build**: on tuxedo, `nix flake check` + build toddler toplevel (offloaded to daddy).
 3. **Bootstrap**: flash stock NixOS aarch64 SD image to a SPARE card; boot it
    in the Pi (old card set aside). Confirm SSH + `eth0` DHCP.
 4. **Converge**: `nixos-rebuild switch --flake .#toddler --target-host
