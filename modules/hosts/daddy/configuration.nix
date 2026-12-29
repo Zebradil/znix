@@ -198,6 +198,26 @@
         # for the narinfo that would make it pull the path through again.
         narinfo-cache-positive-ttl = 3600;
       };
+      # Builds run in the daemon's cgroup. Without a cap one runaway build takes
+      # all RAM, and with no swap the host thrashes for hours instead of
+      # reaching the kernel's OOM killer. Past the cap the kernel kills inside
+      # this cgroup only: that build fails, the daemon keeps running
+      # (OOMPolicy=continue in its unit).
+      systemd.services.nix-daemon.serviceConfig.MemoryMax = "16G";
+
+      # The caps above and BuildKit's add up to more than the RAM left beside
+      # the VM, so together they can still exhaust it. Kill early then. The VM
+      # is the largest steady process, hence the first victim without --avoid.
+      # Names are matched as the kernel stores them, cut to 15 characters.
+      services.earlyoom = {
+        enable = true;
+        freeMemThreshold = 5;
+        extraArgs = [
+          "--avoid"
+          "^(cloud-hyperviso|virtiofsd|sshd|sshd-session|\\.tailscaled-wra|systemd.*)$"
+        ];
+      };
+
       # Without the nix.gc timer nothing deletes old system generations, and
       # low-disk collection cannot free what they still reference. This only
       # drops the profile links; min-free collection frees the paths later.

@@ -146,13 +146,14 @@ in
         # kill early instead of minutes of reclaim. earlyoom picks the highest
         # oom_score, and the kubelet gives pod processes the highest
         # oom_score_adj, so pods go first; --avoid keeps the node's own daemons
-        # out of reach regardless.
+        # out of reach regardless. Names are matched as the kernel stores them,
+        # cut to 15 characters; tailscaled runs under its Nix wrapper's name.
         services.earlyoom = {
           enable = true;
           freeMemThreshold = 5;
           extraArgs = [
             "--avoid"
-            "^(k3s-server|k3s-agent|containerd|containerd-shim|sshd|sshd-session|tailscaled|iscsid|systemd.*)$"
+            "^(k3s-server|k3s-agent|containerd|containerd-shim|sshd|sshd-session|\\.tailscaled-wra|iscsid|systemd.*)$"
           ];
         };
 

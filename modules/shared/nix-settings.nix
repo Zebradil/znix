@@ -87,7 +87,12 @@ let
         {
           # Always pin flake registry and nixPath regardless of Nix manager
           registry = lib.mapAttrs (_: flake: { inherit flake; }) flakeInputs;
-          nixPath = lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
+          # This definition replaces the NixOS default, which is where the nixpkgs
+          # entry would come from.
+          nixPath = [
+            "nixpkgs=flake:nixpkgs"
+          ]
+          ++ lib.mapAttrsToList (n: _: "${n}=flake:${n}") flakeInputs;
         }
         {
           # Always apply cache settings: on Determinate NixOS, nix.settings routes
