@@ -40,7 +40,10 @@ in
         # A switch restarts k3s without stopping pods; only a reboot is drained.
         drain = pkgs.writeShellApplication {
           name = "k3s-drain";
-          runtimeInputs = [ pkgs.kubectl ];
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.kubectl
+          ];
           text = ''
             [[ $SCRY_REBOOT == 1 ]] || exit 0
             # A node already cordoned keeps its mark as it is: present after a
@@ -53,6 +56,23 @@ in
             if [[ $unschedulable != true ]]; then
               ${kubectl} annotate --overwrite node "$SCRY_HOST" ${cordonMark}=true
             fi
+            # brigada's CI job pods have no controller, so drain refuses a node
+            # that runs one, and --force would kill the job. The cordon keeps new
+            # jobs away while the running ones finish. This wait plus the drain's
+            # 15 minutes stay below scry's 30-minute hook timeout.
+            ${kubectl} cordon "$SCRY_HOST"
+            deadline=$((SECONDS + 840))
+            while :; do
+              jobs=$(${kubectl} get pods -A -l brigada.zebradil.dev/kind=job \
+                --field-selector "spec.nodeName=$SCRY_HOST,status.phase!=Succeeded,status.phase!=Failed" -o name)
+              [[ -n $jobs ]] || break
+              if ((SECONDS >= deadline)); then
+                printf 'CI jobs still running on %s after 14m, not draining:\n%s\n' "$SCRY_HOST" "$jobs" >&2
+                exit 1
+              fi
+              printf 'waiting for CI jobs:\n%s\n' "$jobs"
+              sleep 15
+            done
             ${kubectl} drain "$SCRY_HOST" --ignore-daemonsets --delete-emptydir-data --timeout=15m
           '';
         };

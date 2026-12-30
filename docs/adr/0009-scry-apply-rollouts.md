@@ -33,6 +33,11 @@ place two drivers could take nodes down at once.
   up to 5 minutes until `192.168.0.53` answers `dns-probe.zebradil.dev` with
   AdGuard's split-horizon CNAME `lan.zebradil.dev`. The public zone answers that
   name with Cloudflare's addresses, so an upstream answer does not pass.
+- **The drain waits for CI jobs.** brigada's job pods have no controller, so
+  `kubectl drain` refuses a node that runs one, and `--force` would kill the job.
+  The drain hook cordons the node, then waits up to 14 minutes for its running
+  jobs before it drains. When they take longer, the hook fails and leaves the
+  node cordoned; the next apply continues from there.
 - **daddy waits for idle builds.** A check hook shows the Nix builds and image
   builds in progress in the approval summary. Before a reboot, or a switch that
   restarts BuildKit, a pre hook waits until none are left, bounded by scry's hook

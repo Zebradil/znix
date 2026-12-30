@@ -25,7 +25,7 @@ use() { # hook
   # The hook's own PATH would put the real kubectl first; the budget (DL,
   # default 3), kill grace and cleanup reserve shrink so failing cases end in
   # seconds.
-  sed -e "/^export PATH=/d" -e 's/SECONDS + 1500/SECONDS + ${DL:-3}/' \
+  sed -e "/^export PATH=/d" -e 's/SECONDS + \(1500\|840\)/SECONDS + ${DL:-3}/' \
     -e 's/^grace=5$/grace=1/' -e 's/end - 60/end - 3/' "$1" >"$R/run.sh"
 }
 
@@ -51,6 +51,11 @@ case "\$a" in
     case "\$a" in *-) rm -f "\$R/ours" ;; *=true) touch "\$R/ours" ;; esac ;;
   *" drain "*) echo "drain" >>"\$R/log" ;;
   *" get pv "*) cat "\$R/pvs" ;;
+  *" cordon "*) echo "cordon" >>"\$R/log" ;;
+  *" get pods "*"kind=job"*)
+    [[ -f \$R/jobs-fail ]] && exit 1
+    [[ ! -f \$R/jobs ]] || cat "\$R/jobs"
+    [[ -f \$R/jobs-stuck ]] || rm -f "\$R/jobs" ;;
   *" get pods "*)
     n=\${a##*spec.nodeName=}; n=\${n%%,*}
     [[ ! -f \$R/pods-\$n ]] || cat "\$R/pods-\$n" ;;
@@ -161,10 +166,21 @@ check "cleanup that ignores SIGTERM stays within the budget" '[[ $rc != 0 ]] && 
 
 setup "$drain"; run
 check "drain marks a cordon of its own" '[[ $rc == 0 ]] &&
-  [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon=true\ndrain'"'"' ]]'
+  [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon=true\ncordon\ndrain'"'"' ]]'
 
 setup "$drain"; touch "$R/cordoned"; run
-check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] && [[ $(<"$R/log") == drain && ! -f $R/ours ]]'
+check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] && [[ $(<"$R/log") == $'"'"'cordon\ndrain'"'"' && ! -f $R/ours ]]'
+
+setup "$drain"; touch "$R/cordoned"; echo pod/job-1 >"$R/jobs"; run
+check "drain waits for a running CI job after the cordon" '[[ $rc == 0 ]] &&
+  [[ $(<"$R/log") == $'"'"'cordon\nsleep 15\ndrain'"'"' ]]'
+
+setup "$drain"; echo pod/job-1 >"$R/jobs"; touch "$R/jobs-stuck"; run DL=1
+check "a CI job that outlasts the wait fails without draining" '[[ $rc != 0 ]] &&
+  grep -q "CI jobs still running" "$R/out" && ! grep -qx drain "$R/log"'
+
+setup "$drain"; touch "$R/jobs-fail"; run
+check "a failed CI job listing fails without draining" '[[ $rc != 0 ]] && ! grep -qx drain "$R/log"'
 
 # A retry after a run that failed between the drain and the reboot finds the
 # node still cordoned and marked; its failed recheck must still lift the cordon.
