@@ -4,6 +4,41 @@
   pkgs,
   ...
 }:
+let
+  monocle-dots = pkgs.writeShellApplication {
+    name = "monocle-dots";
+    runtimeInputs = [
+      pkgs.hyprland
+      pkgs.jq
+      pkgs.socat
+    ];
+    text = ''
+      order='{}'
+      print_dots() {
+        local ws clients out
+        ws=$(hyprctl activeworkspace -j) && clients=$(hyprctl clients -j) || return 0
+        out=$(jq -nc --argjson prev "$order" --argjson ws "$ws" --argjson clients "$clients" \
+          -f ${./monocle-dots.jq}) || return 0
+        order=''${out%%$'\n'*}
+        printf '%s\n' "''${out#*$'\n'}"
+      }
+
+      print_dots
+      socat -U - UNIX-CONNECT:"$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" |
+        while IFS= read -r line; do
+          case "''${line%%>>*}" in
+            openwindow | closewindow | movewindow | activewindow | workspace | focusedmon | \
+              togglegroup | moveintogroup | moveoutofgroup | changefloatingmode | \
+              configreloaded | custom)
+              # Some events precede the layout update they announce.
+              sleep 0.05
+              print_dots
+              ;;
+          esac
+        done
+    '';
+  };
+in
 {
   programs.ashell = {
     enable = true;
@@ -57,6 +92,7 @@
         ];
         left = [
           "Workspaces"
+          "MonocleDots"
         ];
         right = [
           "KeyboardLayout"
@@ -69,6 +105,13 @@
           ]
         ];
       };
+      CustomModule = [
+        {
+          name = "MonocleDots";
+          type = "Text";
+          listen_cmd = "${monocle-dots}/bin/monocle-dots";
+        }
+      ];
       workspaces = {
         visibility_mode = "MonitorSpecific";
       };

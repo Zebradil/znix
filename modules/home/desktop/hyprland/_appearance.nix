@@ -56,6 +56,31 @@
       gaps_out = 0;
       border_size = 2;
     };
+    # Font, sizes and colors follow the ashell bar (_ashell.nix).
+    config.group = {
+      col = {
+        border_active = "rgb(fab387)";
+        border_inactive = "rgb(45475a)";
+      };
+      groupbar = {
+        font_family = "IosevkaTerm Nerd Font";
+        font_size = 18;
+        height = 28;
+        # Solid tab backgrounds; without gradients only the indicator line is colored.
+        gradients = true;
+        gradient_rounding = 0;
+        indicator_height = 0;
+        gaps_in = 0;
+        gaps_out = 0;
+        text_padding = 8;
+        text_color = "rgb(1e1e2e)";
+        text_color_inactive = "rgb(cdd6f4)";
+        col = {
+          active = "rgb(fab387)";
+          inactive = "rgb(1e1e2e)";
+        };
+      };
+    };
     env =
       lib.mapAttrsToList
         (name: value: {

@@ -72,7 +72,23 @@
       inherit (hl) bind bindExec bindOpts;
       menu = "hypr-exec fuzzel";
       terminal = "kitty";
-      setLayout = layout: "function() hl.config({ general = { layout = \"${layout}\" } }) end";
+      # Hyprland emits no IPC event for a layout change; the ashell monocle dots need one.
+      setLayout = layout: ''
+        function()
+          hl.config({ general = { layout = "${layout}" } })
+          hl.dispatch(hl.dsp.event("layoutchanged"))
+        end'';
+      # Monocle windows share one position, so directional focus cannot reach them.
+      # The arrow-key binds stay directional, for moving between monitors.
+      focusOrCycle = direction: cycle: ''
+        function()
+          local ws = hl.get_active_special_workspace() or hl.get_active_workspace()
+          if ws and ws.tiled_layout == "monocle" then
+            hl.dispatch(hl.dsp.layout("${cycle}"))
+          else
+            hl.dispatch(hl.dsp.focus({ direction = "${direction}" }))
+          end
+        end'';
       repeatLocked = bindOpts {
         repeating = true;
         locked = true;
@@ -170,15 +186,23 @@
             (bindExec "SUPER + E" "hypr-exec ${terminal} -e yazi")
 
             # Focus movement
-            (bind "SUPER + h" "hl.dsp.focus({ direction = \"left\" })")
-            (bind "SUPER + l" "hl.dsp.focus({ direction = \"right\" })")
-            (bind "SUPER + k" "hl.dsp.focus({ direction = \"up\" })")
-            (bind "SUPER + j" "hl.dsp.focus({ direction = \"down\" })")
+            (bind "SUPER + h" (focusOrCycle "left" "cycleprev"))
+            (bind "SUPER + l" (focusOrCycle "right" "cyclenext"))
+            (bind "SUPER + k" (focusOrCycle "up" "cycleprev"))
+            (bind "SUPER + j" (focusOrCycle "down" "cyclenext"))
             # Window movement
             (bind "SUPER + SHIFT + h" "hl.dsp.window.move({ direction = \"left\" })")
             (bind "SUPER + SHIFT + l" "hl.dsp.window.move({ direction = \"right\" })")
             (bind "SUPER + SHIFT + k" "hl.dsp.window.move({ direction = \"up\" })")
             (bind "SUPER + SHIFT + j" "hl.dsp.window.move({ direction = \"down\" })")
+            # Tabs (window groups)
+            (bind "SUPER + T" "hl.dsp.group.toggle()")
+            (bind "SUPER + SHIFT + T" "hl.dsp.window.move({ out_of_group = true })")
+            (bind "SUPER + CTRL + h" "hl.dsp.window.move({ into_or_create_group = \"left\" })")
+            (bind "SUPER + CTRL + l" "hl.dsp.window.move({ into_or_create_group = \"right\" })")
+            (bind "SUPER + CTRL + k" "hl.dsp.window.move({ into_or_create_group = \"up\" })")
+            (bind "SUPER + CTRL + j" "hl.dsp.window.move({ into_or_create_group = \"down\" })")
+            (bind "SUPER + M" (setLayout "monocle"))
           ]
           ++ [
             # Focus movement (arrow keys work across all layouts)
