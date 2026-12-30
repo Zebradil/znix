@@ -11,7 +11,8 @@ wrappers, no tags, no parallel deploy. We adopt **colmena** as the deploy tool.
 
 The hive (`modules/flake/colmena.nix`) exposes the `colmenaHive` flake output via
 `colmena.lib.makeHive`. Each node **reuses `self.modules.nixos.<host>`** (the same
-module set `mkNixos` builds) plus its `nixpkgs.hostPlatform` from
+module set `mkNixos` builds) plus `self.modules.nixos.workarounds` and its
+`nixpkgs.hostPlatform` from
 `flake.nixosSystemMap`, so colmena realises the **byte-identical closure**
 `nixos-rebuild --flake .#<host>` does — verified by comparing `system.build.toplevel`
 `drvPath`. Deploy targeting is `colmena apply --on <host>` or `--on @<tag>`.

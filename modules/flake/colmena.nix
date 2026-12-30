@@ -61,12 +61,16 @@ let
   });
 
   # A hive node reuses the exact module set `mkNixos` builds
-  # (`self.modules.nixos.<host>` + hostPlatform), so colmena realises the same
-  # closure `nixos-rebuild --flake .#<host>` does — no config duplication.
+  # (`self.modules.nixos.<host>` + workarounds + hostPlatform), so colmena
+  # realises the same closure `nixos-rebuild --flake .#<host>` does — no config
+  # duplication.
   # `deployment.*` exists only inside `makeHive`'s eval (colmena injects it),
   # which is what keeps this coupling quarantined to this file.
   mkNode = host: meta: {
-    imports = [ self.modules.nixos.${host} ];
+    imports = [
+      self.modules.nixos.${host}
+      self.modules.nixos.workarounds
+    ];
     nixpkgs.hostPlatform = lib.mkDefault systemMap.${host};
     # `makeHive` evaluates raw eval-config and, unlike `nixpkgs.lib.nixosSystem`,
     # does NOT stamp the flake's nixpkgs revision into the system version. Inject
