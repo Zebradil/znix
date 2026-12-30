@@ -38,35 +38,36 @@ in
       # Tailscale is down. Tailnet IPs rather than names: the ts.zebradil.dev
       # wildcard resolves an unpublished host to junior.
       homelab = lib.mkIf config.znix.ssh.homelab.enable {
-        programs.ssh.settings = lib.concatMapAttrs (name: h: {
-          "${name}-tailnet" = lib.hm.dag.entryBefore [ name ] {
-            header = sshTailnetMatch pkgs name h;
-            HostName = h.tailnet;
+        programs.ssh.settings =
+          lib.concatMapAttrs (name: h: {
+            "${name}-tailnet" = lib.hm.dag.entryBefore [ name ] {
+              header = sshTailnetMatch pkgs name h;
+              HostName = h.tailnet;
+            };
+            ${name} = {
+              HostName = h.lan;
+              User = "suok";
+              # One pinned key for both paths. The writable known_hosts is
+              # ignored, so only the pinned key passes and nothing prompts.
+              HostKeyAlias = name;
+              GlobalKnownHostsFile = "${knownHosts}";
+              UserKnownHostsFile = "/dev/null";
+              StrictHostKeyChecking = "yes";
+            };
+          }) sshHosts
+          // {
+            # The agent-rw microVM on daddy (modules/hosts/daddy/agent-box.nix),
+            # a git remote for branches its App token cannot push, such as
+            # workflow changes. Its host key lives on the VM's volume and is in
+            # no repo, so the first connection learns it.
+            agent-rw = {
+              HostName = "10.77.0.2";
+              User = "agent";
+              ProxyJump = "daddy";
+              HostKeyAlias = "agent-rw";
+              StrictHostKeyChecking = "accept-new";
+            };
           };
-          ${name} = {
-            HostName = h.lan;
-            User = "suok";
-            # One pinned key for both paths. The writable known_hosts is
-            # ignored, so only the pinned key passes and nothing prompts.
-            HostKeyAlias = name;
-            GlobalKnownHostsFile = "${knownHosts}";
-            UserKnownHostsFile = "/dev/null";
-            StrictHostKeyChecking = "yes";
-          };
-        }) sshHosts
-        // {
-          # The agent-rw microVM on daddy (modules/hosts/daddy/agent-box.nix),
-          # a git remote for branches its App token cannot push, such as
-          # workflow changes. Its host key lives on the VM's volume and is in
-          # no repo, so the first connection learns it.
-          agent-rw = {
-            HostName = "10.77.0.2";
-            User = "agent";
-            ProxyJump = "daddy";
-            HostKeyAlias = "agent-rw";
-            StrictHostKeyChecking = "accept-new";
-          };
-        };
       };
     in
     {
