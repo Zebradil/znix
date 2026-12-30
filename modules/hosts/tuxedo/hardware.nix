@@ -76,6 +76,9 @@
       services.udev.extraRules = ''
         # Let Vial WebHID access Vial keyboards from browser.
         KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{serial}=="*vial:f64c2b3c*", MODE="0660", GROUP="users", TAG+="uaccess", TAG+="udev-acl"
+        # Let Keychron Launcher WebHID access Keychron devices from browser. Matches the vendor only,
+        # because the receiver and a cabled mouse have different product IDs.
+        KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3434", MODE="0660", GROUP="users"
       '';
     };
 }
