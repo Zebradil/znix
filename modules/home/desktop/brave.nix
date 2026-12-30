@@ -9,7 +9,9 @@ _: {
     let
       base = {
         home.packages = with pkgs; [
-          brave
+          # Sites sizing text from the window width cancel out display scaling.
+          # A flag, because the profile is not persisted.
+          (brave.override { commandLineArgs = "--blink-settings=minimumFontSize=12"; })
         ];
       };
       impermanence = lib.mkIf config.znix.impermanence.enable {

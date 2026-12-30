@@ -64,8 +64,8 @@
       };
       groupbar = {
         font_family = "IosevkaTerm Nerd Font";
-        font_size = 18;
-        height = 28;
+        font_size = 14;
+        height = 22;
         # Solid tab backgrounds; without gradients only the indicator line is colored.
         gradients = true;
         gradient_rounding = 0;

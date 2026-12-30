@@ -9,8 +9,9 @@ _: {
     let
       fontFamily =
         if isDarwin then "family='IosevkaTerm Nerd Font Mono'" else "family='IosevkaTerm Nerd Font'";
-      # kitty assumes 72 DPI on macOS and 96 on Linux: both sizes are 18px at scale 1.
-      fontSize = if isDarwin then 18.0 else 13.5;
+      # kitty assumes 72 DPI on macOS and 96 on Linux: 18px at scale 1 on macOS, and
+      # 18 physical px at the external monitor's 1.25 scale on Linux.
+      fontSize = if isDarwin then 18.0 else 10.8;
       tabMod = if isDarwin then "cmd" else "ctrl";
       themeDir = "${pkgs.kitty-themes}/share/kitty-themes/themes";
       themes = {

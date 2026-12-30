@@ -206,9 +206,10 @@
               # Ctrl+Tab switches to most recently used tab and shows tab previews
               "browser.ctrlTab.sortByRecentlyUsed" = true;
 
-              # Below 14px, Iosevka's "m" smears into a block on a 1440p monitor.
-              "font.minimum-size.x-western" = 14;
-              "font.minimum-size.x-unicode" = 14;
+              # Below 14 physical px, Iosevka's "m" smears into a block on a 1440p
+              # monitor; 12px is 15 physical px at its 1.25 scale.
+              "font.minimum-size.x-western" = 12;
+              "font.minimum-size.x-unicode" = 12;
               # Firefox otherwise renders text in some layers, such as GitHub
               # diffs, with grayscale antialiasing.
               "gfx.webrender.quality.force-subpixel-aa-where-possible" = true;

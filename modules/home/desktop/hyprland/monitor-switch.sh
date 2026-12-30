@@ -36,6 +36,7 @@
 
 INTERNAL="eDP-1"
 INTERNAL_SCALE="1.5"
+EXTERNAL_SCALE="1.25"
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/hyprland"
 STATE_FILE="$STATE_DIR/monitor-switch-state.json"
 
@@ -134,7 +135,7 @@ disable_monitor() {
 
 # Re-enable a disabled monitor so hyprctl can configure it.
 ensure_enabled() {
-  local mon="$1" disabled scale="1"
+  local mon="$1" disabled scale="$EXTERNAL_SCALE"
   if [[ $mon == "$INTERNAL" ]]; then
     scale="$INTERNAL_SCALE"
   fi
@@ -166,7 +167,7 @@ apply_preset() {
   external-only)
     require_external
     ensure_enabled "$external"
-    set_monitor "$external" preferred auto 1
+    set_monitor "$external" preferred auto "$EXTERNAL_SCALE"
     disable_monitor "$INTERNAL"
     notify-send "Display" "External only"
     ;;
@@ -174,7 +175,7 @@ apply_preset() {
     require_external
     ensure_enabled "$external"
     ensure_enabled "$INTERNAL"
-    set_monitor "$external" preferred 0x0 1
+    set_monitor "$external" preferred 0x0 "$EXTERNAL_SCALE"
     set_monitor "$INTERNAL" preferred auto-down "$INTERNAL_SCALE"
     notify-send "Display" "Extended (external + integrated)"
     ;;
@@ -182,7 +183,7 @@ apply_preset() {
     require_external
     ensure_enabled "$external"
     ensure_enabled "$INTERNAL"
-    set_monitor "$external" preferred auto 1
+    set_monitor "$external" preferred auto "$EXTERNAL_SCALE"
     set_monitor "$INTERNAL" preferred auto "$INTERNAL_SCALE" "$external"
     notify-send "Display" "Mirror"
     ;;

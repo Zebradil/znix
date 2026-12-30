@@ -47,7 +47,7 @@ in
     settings = {
       appearance = {
         font_name = "IosevkaTerm Nerd Font";
-        scale_factor = 1.3;
+        scale_factor = 1.04;
         bar = {
           surface = "solid";
           padding = [
