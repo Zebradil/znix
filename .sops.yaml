@@ -6,6 +6,9 @@ keys:
       - &d1 age1px5fk9va5z7wh6le8rwfkuxn7pn0jxklwuyzc90ky7ze7vgs634sg7ce8p
       - &d2 age1hcr6466ujfhtzw7nzlqu9guk4yu8yx3kvevsr2va68grrd4ar5pskgr804
       - &d3 age1xvracjzswt8l8tefkzreqj2wyf7ht3cqdsjel34svnep2vvhrpnsq9zqnz
+      - &d4 age1vs2dhae55rppwxy9sagq3cltf88z669u2dkvsx7x40zrgv20tdqs0rt94h
+      - &d5 age1989jfrpfzsd85ljanqd959j76pzg2p9uxw3uzcv778nnzuh25gwq2nf9g0
+      - &d6 age12anl9easepxru06p85qrfjcydu25e737hgjdtj59l0g7g6h65dus7ezcvy
       - &junior age1cdrsgrxdhhxzj8gzpdfw5n57w2lfzavrqjg8p968z82pjur0f5ss0t34d7
       - &daddy age1awknhznlmhdpydp2ee7zv0jz524tfr5cpdyp5puvc8ka762vsgks3288tc
       - &lenovo age1ynw94l82kww4yeq8rekek6yt66ds3axdtfnljxzamp5rdf8kvydszfm4ju
@@ -37,6 +40,9 @@ creation_rules:
           - *d1
           - *d2
           - *d3
+          - *d4
+          - *d5
+          - *d6
           - *junior
           - *daddy
   - path_regex: secrets/hosts/lenovo\.ya?ml$
@@ -44,9 +50,9 @@ creation_rules:
       - age:
           - *zebradil
           - *lenovo
-  # Pre-generated host key, handed to nixos-anywhere via --extra-files; the host
+  # Pre-generated host keys, handed to nixos-anywhere via --extra-files; the host
   # never decrypts it itself.
-  - path_regex: secrets/hosts/lenovo/ssh_host_ed25519\.key$
+  - path_regex: secrets/hosts/(lenovo|d[4-6])/ssh_host_ed25519\.key$
     key_groups:
       - age:
           - *zebradil

@@ -23,6 +23,23 @@ let
       fallback = "192.168.0.123/16";
       vpn = "100.122.248.98";
     };
+    # Tailscale assigns the address at the first join. Until then `vpn` is an
+    # unroutable TEST-NET-1 placeholder; replace it after the install.
+    d4 = {
+      address = "192.168.0.114/16";
+      fallback = "192.168.0.124/16";
+      vpn = "192.0.2.114";
+    };
+    d5 = {
+      address = "192.168.0.115/16";
+      fallback = "192.168.0.125/16";
+      vpn = "192.0.2.115";
+    };
+    d6 = {
+      address = "192.168.0.116/16";
+      fallback = "192.168.0.126/16";
+      vpn = "192.0.2.116";
+    };
   };
 in
 {

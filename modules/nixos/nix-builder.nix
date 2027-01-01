@@ -3,13 +3,15 @@ let
   inherit (config.flake.lib) sshHosts sshTailnetMatch;
   inherit (sshHosts) daddy;
 
+  k3sNodes = (import ../flake/_k3s-nodes.nix { inherit config lib; }).nodes;
+
   # Clients authenticate with their own SSH host key, so no extra secret has
   # to be distributed: the nix daemon runs as root and can read it.
   clientHostKeys = {
     tuxedo = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPuIvTIOpTTmf/v7zyZXQrDQwcce3VKR86IEn2IjsVS8";
     lenovo = lib.fileContents ../../secrets/hosts/lenovo/ssh_host_ed25519.key.pub;
   }
-  // lib.genAttrs [ "junior" "d1" "d2" "d3" ] (host: sshHosts.${host}.hostKey);
+  // lib.genAttrs k3sNodes (host: sshHosts.${host}.hostKey);
 
   # CI runners build here without being able to inject unsigned paths.
   ciKeys = [

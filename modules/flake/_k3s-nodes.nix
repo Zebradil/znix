@@ -14,10 +14,13 @@ in
 rec {
   # In rollout order. Server first: an agent must never run a newer k3s than
   # the server. d1 last: it is the LAN resolver, and a failed host stops the
-  # group, so a bad generation shows on d3 and d2 before it can take DNS down
+  # group, so a bad generation shows on the other agents before it can take DNS down
   # (docs/adr/0009-scry-apply-rollouts.md).
   nodes = [
     "junior"
+    "d6"
+    "d5"
+    "d4"
     "d3"
     "d2"
     "d1"

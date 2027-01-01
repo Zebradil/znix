@@ -13,7 +13,7 @@ place two drivers could take nodes down at once.
 ## Decision
 
 - **Rollouts go through `scry colmena --apply`.** The `k3s` group activates
-  `junior, d3, d2, d1`, one at a time: drain before a reboot, check DRBD again
+  `junior, d6, d5, d4, d3, d2, d1`, one at a time: drain before a reboot, check DRBD again
   in a `preReboot` hook after the boot activation, then wait for the node's new
   boot ID and Ready, then uncordon. Only a cordon the drain added is lifted, so
   an operator's maintenance cordon stays. The hooks reach the API server
@@ -28,7 +28,7 @@ place two drivers could take nodes down at once.
   server. d1 is the LAN resolver ([ADR 0006](0006-lan-dns-service-address.md)).
   With one node at a time, outages never overlap, so d1's place does not change
   how long DNS is down. It does change what has been tested before d1: a failed
-  host stops the group, so a bad generation shows on d3 and d2 before it can take
+  host stops the group, so a bad generation shows on the other agents before it can take
   DNS down. After every node, once it is Ready and uncordoned, a post hook waits
   up to 5 minutes until `192.168.0.53` answers `dns-probe.zebradil.dev` with
   AdGuard's split-horizon CNAME `lan.zebradil.dev`. The public zone answers that

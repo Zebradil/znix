@@ -1,4 +1,12 @@
-{ inputs, ... }:
+{
+  config,
+  inputs,
+  lib,
+  ...
+}:
+let
+  k3sNodeAddresses = (import ../../flake/_k3s-nodes.nix { inherit config lib; }).addresses;
+in
 {
   # daddy — homelab appliance for host-bound, expendable workloads: Nix remote
   # builder now; kasha box and Jellyfin later. Durable data stays on the
@@ -228,12 +236,12 @@
         script = "${config.nix.package}/bin/nix-env --profile /nix/var/nix/profiles/system --delete-generations +10";
       };
 
-      # Plain HTTP only for the k3s nodes (junior, d1-d3): vmagent scrapes the
+      # Plain HTTP only for the k3s nodes (junior, d1-d6): vmagent scrapes the
       # box by IP, masqueraded to its node IP, so monitoring does not depend on
       # DNS or caddy. Clients use caddy's HTTPS, so the write token never
       # crosses the LAN in plain HTTP.
       networking.firewall.extraCommands = ''
-        for ip in 192.168.0.100 192.168.0.111 192.168.0.112 192.168.0.113; do
+        for ip in ${toString k3sNodeAddresses}; do
           iptables -A nixos-fw -p tcp -s "$ip" --dport 5000 -j nixos-fw-accept
         done
       '';

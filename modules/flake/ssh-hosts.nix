@@ -22,6 +22,9 @@ let
     d1 = k3sNode "d1" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIATZnTfglZ7nTAGZdcmtjTUhfjfgOOgciC+A4SFHTWk0";
     d2 = k3sNode "d2" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK626ImCb3DXC5alsmgK1yt8GXJ2gyQ1gxrR7lyweGBi";
     d3 = k3sNode "d3" "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMx91ZNA3xd2XbT4ryR/I05saxJK8cymMvFz0YdRLWim";
+    d4 = k3sNode "d4" (lib.fileContents ../../secrets/hosts/d4/ssh_host_ed25519.key.pub);
+    d5 = k3sNode "d5" (lib.fileContents ../../secrets/hosts/d5/ssh_host_ed25519.key.pub);
+    d6 = k3sNode "d6" (lib.fileContents ../../secrets/hosts/d6/ssh_host_ed25519.key.pub);
   };
 in
 {
