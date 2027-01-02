@@ -46,6 +46,13 @@ in
           ];
           text = ''
             [[ $SCRY_REBOOT == 1 ]] || exit 0
+            # A new host joins the cluster only when this rollout starts its k3s.
+            # A failed lookup is not an answer and still fails the hook.
+            registered=$(${kubectl} get node "$SCRY_HOST" --ignore-not-found -o name)
+            if [[ -z $registered ]]; then
+              echo "$SCRY_HOST has not joined the cluster yet, nothing to drain"
+              exit 0
+            fi
             # A node already cordoned keeps its mark as it is: present after a
             # failed run of the rollout, which a retry still lifts, absent for an
             # operator's cordon.

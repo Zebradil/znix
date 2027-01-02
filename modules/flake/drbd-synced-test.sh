@@ -44,6 +44,9 @@ case "\$a" in
     echo customresourcedefinition.apiextensions.k8s.io/certificates.cert-manager.io
     [[ -f \$R/no-piraeus ]] || echo customresourcedefinition.apiextensions.k8s.io/linstorsatellites.piraeus.io ;;
   *" get linstorsatellites"*) printf 'd1 d2 junior' ;;
+  *" get node "*"--ignore-not-found"*)
+    [[ -f \$R/node-lookup-fails ]] && { echo "connection refused" >&2; exit 1; }
+    [[ -f \$R/not-joined ]] || echo node/d1 ;;
   *" get node "*"unschedulable"*) [[ ! -f \$R/cordoned ]] || printf true ;;
   *" get node "*"annotations"*) [[ ! -f \$R/ours ]] || printf true ;;
   *" annotate "*)
@@ -167,6 +170,12 @@ check "cleanup that ignores SIGTERM stays within the budget" '[[ $rc != 0 ]] && 
 setup "$drain"; run
 check "drain marks a cordon of its own" '[[ $rc == 0 ]] &&
   [[ $(<"$R/log") == $'"'"'annotate znix.zebradil.dev/rollout-cordon=true\ncordon\ndrain'"'"' ]]'
+
+setup "$drain"; touch "$R/not-joined"; run
+check "drain skips a node that has not joined yet" '[[ $rc == 0 && ! -s $R/log ]]'
+
+setup "$drain"; touch "$R/node-lookup-fails"; run
+check "a failed node lookup fails without draining" '[[ $rc != 0 && ! -s $R/log ]]'
 
 setup "$drain"; touch "$R/cordoned"; run
 check "drain leaves an operator's cordon unmarked" '[[ $rc == 0 ]] && [[ $(<"$R/log") == $'"'"'cordon\ndrain'"'"' && ! -f $R/ours ]]'
