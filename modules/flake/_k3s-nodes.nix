@@ -26,6 +26,9 @@ rec {
     "d1"
   ];
   # Where traffic from the nodes, and pod traffic they masquerade, comes from:
-  # each node's wired address, and its Wi-Fi fallback after a failover.
-  addresses = map (h: config.flake.lib.sshHosts.${h}.lan) nodes ++ lib.concatMap fallback nodes;
+  # each node's LAN address, and its Wi-Fi fallback after a failover. The two are
+  # the same for a node without a cable.
+  addresses = lib.unique (
+    map (h: config.flake.lib.sshHosts.${h}.lan) nodes ++ lib.concatMap fallback nodes
+  );
 }

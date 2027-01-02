@@ -23,22 +23,28 @@ let
       fallback = "192.168.0.123/16";
       vpn = "100.122.248.98";
     };
-    # Tailscale assigns the address at the first join. Until then `vpn` is an
-    # unroutable TEST-NET-1 placeholder; replace it after the install.
+    # `wired = false`: no cable yet, so the node lives on its WiFi address and
+    # takes no ordinary workloads. To wire a host: plug the cable in, drain it,
+    # remove the flag, deploy, then remove the taint by hand (k3s applies
+    # --node-taint only when a node first registers):
+    # kubectl taint node <host> znix.zebradil.dev/wifi-only-
     d4 = {
       address = "192.168.0.114/16";
       fallback = "192.168.0.124/16";
-      vpn = "192.0.2.114";
+      vpn = "100.70.46.17";
+      wired = false;
     };
     d5 = {
       address = "192.168.0.115/16";
       fallback = "192.168.0.125/16";
-      vpn = "192.0.2.115";
+      vpn = "100.76.96.49";
+      wired = false;
     };
     d6 = {
       address = "192.168.0.116/16";
       fallback = "192.168.0.126/16";
-      vpn = "192.0.2.116";
+      vpn = "100.114.82.20";
+      wired = false;
     };
   };
 in
@@ -53,9 +59,12 @@ in
         fallbackAddress = h.fallback;
       };
       znix.k3sNode = {
-        selfLan = lib.head (lib.splitString "/" h.address);
+        selfLan = lib.head (lib.splitString "/" (if h.wired or true then h.address else h.fallback));
         selfVpn = h.vpn;
       };
+      services.k3s.extraFlags = lib.optional (
+        !(h.wired or true)
+      ) "--node-taint=znix.zebradil.dev/wifi-only=true:NoSchedule";
     }) hosts;
 
     nixosConfigurations = lib.mergeAttrsList (

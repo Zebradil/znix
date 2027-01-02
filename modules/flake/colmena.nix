@@ -49,9 +49,7 @@ let
     };
   }
   // lib.genAttrs [ "d1" "d2" "d3" "d4" "d5" "d6" ] (host: {
-    targetHost = lib.head (
-      lib.splitString "/" config.flake.nixosConfigurations.${host}.config.znix.dualNet.address
-    );
+    targetHost = config.flake.nixosConfigurations.${host}.config.znix.k3sNode.selfLan;
     targetUser = "suok";
     tags = [
       "k3s"

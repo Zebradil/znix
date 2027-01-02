@@ -40,7 +40,7 @@
           enable = true;
           configs.lan = {
             domains = [ "${config.networking.hostName}.lan.zebradil.dev" ];
-            # Static wired IP (same value k3s advertises as node.k8s.lan). Read
+            # Static LAN IP (same value k3s advertises as node.k8s.lan). Read
             # as a constant, not off an interface, so the record stays correct
             # regardless of which link is up.
             ipcmd = "echo ${config.znix.k3sNode.selfLan}";
